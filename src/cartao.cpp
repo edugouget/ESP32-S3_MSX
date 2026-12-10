@@ -8,6 +8,7 @@
 #include "debug.h"
 #include "disco_sd.h"
 #include "lcd.h"
+#include "rom_teste_teclado.h"
 
 namespace cartao {
 
@@ -42,9 +43,34 @@ bool ajustesMudaram = false;
 
 fs::FS& fsd() { return discosd::sistema(); }
 
+bool ehPasta(const char* p) {
+  fs::File f = fsd().open(p, "r");
+  const bool r = f && f.isDirectory();
+  if (f) f.close();
+  return r;
+}
+
 bool criarPasta(const char* p) {
-  if (fsd().exists(p)) return true;
-  const bool ok = fsd().mkdir(p);
+  if (fsd().exists(p)) {
+    if (ehPasta(p)) return true;
+    fs::File f = fsd().open(p, "r");
+    uint8_t ini[16] = {};
+    const size_t tam = f ? f.size() : 0;
+    const size_t n = f ? f.read(ini, sizeof(ini)) : 0;
+    if (f) f.close();
+    if (tam != 0) {
+      // Arquivo com conteúdo no lugar da pasta: não é apagado (os arquivos do cartão são mantidos)
+      DBG(DBG_SYS, "SD: %s existe mas NAO e pasta (arquivo de %u bytes) - mantido", p, (unsigned)tam);
+      if (n) DBG_HEX(DBG_SYS, "SD: inicio do arquivo", ini, n);
+      return false;
+    }
+    // Arquivo VAZIO (0 bytes) com o nome de uma pasta do emulador: sobra de uma cópia
+    // interrompida. Não há nada a perder: troca pela pasta.
+    const bool ok = fsd().remove(p) && fsd().mkdir(p) && ehPasta(p);
+    DBG(DBG_SYS, "SD: %s era um arquivo vazio -> trocado por pasta: %s", p, ok ? "ok" : "FALHOU");
+    return ok;
+  }
+  const bool ok = fsd().mkdir(p) && ehPasta(p);
   DBG(DBG_SYS, "SD: criar pasta %s: %s", p, ok ? "ok" : "FALHOU");
   return ok;
 }
@@ -92,8 +118,18 @@ bool preparar() {
     }
     gravados++;
   }
+  // Cartucho de teste de teclado (código próprio): grava só se faltar
+  const String teste = String(PASTA_ROMS) + "/" + rom_teste::NOME;
+  if (!fsd().exists(teste)) {
+    uint8_t* img = (uint8_t*)calloc(1, rom_teste::TAM_ROM);
+    if (img) {
+      memcpy(img, rom_teste::INICIO, sizeof(rom_teste::INICIO));
+      if (gravarArquivo(teste, img, rom_teste::TAM_ROM)) gravados++;
+      free(img);
+    }
+  }
   if (!fsd().exists(ARQ_LEIAME)) gravarArquivo(ARQ_LEIAME, (const uint8_t*)LEIAME, sizeof(LEIAME) - 1);
-  DBG(DBG_SYS, "SD: /openmsx pronta (%d arquivo(s) do C-BIOS gravado(s))", gravados);
+  DBG(DBG_SYS, "SD: /openmsx pronta (%d arquivo(s) gravado(s))", gravados);
   return true;
 }
 

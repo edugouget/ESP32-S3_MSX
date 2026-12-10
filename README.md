@@ -138,7 +138,10 @@ Não é preciso preparar o cartão. Ao ligar, o firmware (`src/cartao.cpp`):
 1. cria `/openmsx` e as subpastas que faltarem;
 2. grava o C-BIOS em `/openmsx/bios/cbios`, só os arquivos que faltarem (ele vem embutido
    no programa, gerado por `tools/gerar_cbios_embutido.py`);
-3. grava um `LEIA-ME.txt` explicando as pastas, se não houver um.
+3. grava `/openmsx/roms/teste_teclado.rom`, se faltar: um cartucho de teste feito para este
+   projeto (gerado por `tools/gerar_rom_teste_teclado.py`) que mostra na tela o que é digitado.
+   Útil porque o C-BIOS não tem BASIC: sem cartucho ele para em "No cartridge found.";
+4. grava um `LEIA-ME.txt` explicando as pastas, se não houver um.
 
 **Os arquivos que já estão no cartão são mantidos:**
 

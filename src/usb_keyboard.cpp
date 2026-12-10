@@ -229,10 +229,13 @@ void pushEvent(uint8_t code, uint8_t mods, bool pressed) {
     }
     ev.ascii = toAscii(code, mods, caps);
   }
+  // A fila é alimentada SEMPRE, fora do DBG: com o log de teclas desligado os argumentos do
+  // DBG não são avaliados (antes o xQueueSend ficava lá dentro e nenhuma tecla chegava).
+  const bool naFila = xQueueSend(s_keyQueue, &ev, 0) == pdTRUE;
+  if (!naFila) DBG(DBG_SYS, "USB: fila de teclas cheia, evento 0x%02X perdido", code);
   const char *name = UsbKeyboard::keyName(code);
-  DBG(DBG_KEY, "%s 0x%02X mods=0x%02X %s%c%s", pressed ? "DOWN" : "UP  ", code, mods,
-      name ? name : "", (!name && ev.ascii >= 0x20 && ev.ascii < 0x7F) ? ev.ascii : ' ',
-      xQueueSend(s_keyQueue, &ev, 0) == pdTRUE ? "" : "  !! FILA CHEIA, evento perdido");
+  DBG(DBG_KEY, "%s 0x%02X mods=0x%02X %s%c", pressed ? "DOWN" : "UP  ", code, mods,
+      name ? name : "", (!name && ev.ascii >= 0x20 && ev.ascii < 0x7F) ? ev.ascii : ' ');
 }
 
 // Relatório boot: [mods][reservado][k1..k6]

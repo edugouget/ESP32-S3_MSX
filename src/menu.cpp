@@ -32,10 +32,11 @@ constexpr int ALT_ITEM = 30;
 constexpr int N_VISIVEIS = 8;
 constexpr int RODAPE_Y = TOPO + ALT_ITEM * N_VISIVEIS + 4;   // 284
 
-enum Tecla { NADA, CIMA, BAIXO, OK, VOLTAR, PAG_CIMA, PAG_BAIXO, TOQUE };
+enum Tecla { NADA, CIMA, BAIXO, OK, VOLTAR, PAG_CIMA, PAG_BAIXO, TOQUE, NUMERO };
 struct Entrada {
   Tecla t = NADA;
   int x = 0, y = 0;
+  int num = 0;   // NUMERO: 1..8 = linha visível
 };
 
 bool toqueAnterior = true;   // o toque que abriu o menu só vale depois de soltar
@@ -46,8 +47,17 @@ Entrada lerEntrada() {
   while (UsbKeyboard::poll(ev)) {
     if (!ev.pressed) continue;
     switch (ev.keycode) {
-      case 0x52: e.t = CIMA; return e;
-      case 0x51: e.t = BAIXO; return e;
+      // Setas, ou W/S, K/J e Tab (teclados compactos como o Corne têm as setas numa camada)
+      case 0x52: case 0x1A: case 0x0E: e.t = CIMA; return e;          // cima, W, K
+      case 0x51: case 0x16: case 0x0D: case 0x2B: e.t = BAIXO; return e;  // baixo, S, J, Tab
+      case 0x1E: case 0x1F: case 0x20: case 0x21: case 0x22: case 0x23: case 0x24: case 0x25:
+        e.t = NUMERO;                                                  // 1..8: escolhe a linha
+        e.num = ev.keycode - 0x1E + 1;
+        return e;
+      case 0x59: case 0x5A: case 0x5B: case 0x5C: case 0x5D: case 0x5E: case 0x5F: case 0x60:
+        e.t = NUMERO;                                                  // 1..8 do teclado numérico
+        e.num = ev.keycode - 0x59 + 1;
+        return e;
       case 0x28: case 0x58: case 0x2C: e.t = OK; return e;           // Enter, Enter numérico, espaço
       case 0x29: case 0x45: case 0x2A: e.t = VOLTAR; return e;       // Esc, F12, Backspace
       case 0x4B: case 0x50: e.t = PAG_CIMA; return e;                // PgUp, esquerda
@@ -108,9 +118,12 @@ void desenharItem(const String& texto, int linha, bool selecionado) {
   const int y = TOPO + linha * ALT_ITEM;
   const uint16_t fundo = selecionado ? COR_SEL : COR_FUNDO;
   tft.fillRect(0, y, LCD_LARGURA, ALT_ITEM, fundo);
-  tft.setTextColor(selecionado ? COR_TEXTO_SEL : COR_TEXTO, fundo);
   tft.setTextDatum(ML_DATUM);
-  tft.drawString(cortar(tft, texto, LCD_LARGURA - 24, 2), 12, y + ALT_ITEM / 2, 2);
+  // Número da linha: apertar o número no teclado escolhe o item
+  tft.setTextColor(selecionado ? COR_TEXTO_SEL : COR_DICA, fundo);
+  tft.drawString(String(linha + 1), 10, y + ALT_ITEM / 2, 2);
+  tft.setTextColor(selecionado ? COR_TEXTO_SEL : COR_TEXTO, fundo);
+  tft.drawString(cortar(tft, texto, LCD_LARGURA - 50, 2), 34, y + ALT_ITEM / 2, 2);
 }
 
 // Lista com seleção. Devolve o índice escolhido ou -1 (voltar).
@@ -150,6 +163,17 @@ int lista(const char* titulo, const std::vector<String>& itens, int sel) {
       case PAG_BAIXO: novo = sel + N_VISIVEIS >= n ? n - 1 : sel + N_VISIVEIS; break;
       case OK: return sel;
       case VOLTAR: return -1;
+      case NUMERO: {
+        const int i = inicio + e.num - 1;
+        if (i < n) {
+          TravaLcd trava;
+          if (sel >= inicio && sel < inicio + N_VISIVEIS) desenharItem(itens[sel], sel - inicio, false);
+          desenharItem(itens[i], i - inicio, true);
+          delay(120);
+          return i;
+        }
+        break;
+      }
       case TOQUE:
         if (e.y >= RODAPE_Y) {
           const int b = e.x / 160;
@@ -342,7 +366,7 @@ void abrir() {
     KeyEvent ev;
     while (UsbKeyboard::poll(ev)) {}
   }
-  int sel = 0;
+  int sel = 1;   // começa em "Cartucho 1" (Enter logo de cara não fecha o menu)
   for (bool sair = false; !sair;) {
     std::vector<String> itens;
     itens.push_back("Voltar ao MSX");
