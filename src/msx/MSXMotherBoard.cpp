@@ -172,6 +172,8 @@ uint8_t MSXMotherBoard::ioRead(uint8_t port) {
     }
     case 0xAA: return ppiC_;
     case 0xB5: return model_ == Model::MSX1 ? 0xFF : readRtc();
+    case 0xD0: case 0xD1: case 0xD2: case 0xD3: case 0xD4:
+      return disk_ && disk_->style() == FdcStyle::MICROSOL ? disk_->readIO(port - 0xD0) : 0xFF;
     case 0xF4: return model_ == Model::MSX2P ? f4_ : 0xFF;
     case 0xFC: case 0xFD: case 0xFE: case 0xFF:
       return model_ == Model::MSX1 ? 0xFF : ram_->readPort(port - 0xFC);
@@ -200,6 +202,9 @@ void MSXMotherBoard::ioWrite(uint8_t port, uint8_t v) {
       break;
     case 0xB4: rtcReg_ = v & 0x0F; break;
     case 0xB5: if (model_ != Model::MSX1) writeRtc(v); break;
+    case 0xD0: case 0xD1: case 0xD2: case 0xD3: case 0xD4:
+      if (disk_ && disk_->style() == FdcStyle::MICROSOL) disk_->writeIO(port - 0xD0, v);
+      break;
     case 0xF4: f4_ = v; break;
     case 0xFC: case 0xFD: case 0xFE: case 0xFF:
       ram_->writePort(port - 0xFC, v);

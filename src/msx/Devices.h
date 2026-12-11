@@ -97,7 +97,8 @@ class Cartridge : public Device {
 // ---------------------------------------------------------------- disk
 // PHILIPS / NATIONAL: WD2793 (registers at 7FF8 / 7F80). TC8566AF: the Panasonic controller
 // (FS-A1WX/WSX, turboR), uPD765 compatible, with the ROM in 16 KB banks.
-enum class FdcStyle : uint8_t { PHILIPS, NATIONAL, TC8566AF };
+// MICROSOL: the Brazilian Microsol interface (WD2793 on I/O ports D0..D4, like openMSX's MicrosolFDC)
+enum class FdcStyle : uint8_t { PHILIPS, NATIONAL, TC8566AF, MICROSOL };
 
 // .DSK floppy disk image on the SD card (512 byte sectors, tracks of 9 or 8 sectors)
 class DiskImage {
@@ -225,6 +226,10 @@ class DiskInterface : public Device {
   bool insert(int drive, const char* path);
   void eject(int drive);
   const char* diskName(int drive) const;
+  FdcStyle style() const { return style_; }
+  // Microsol: I/O ports D0..D4 (n = port - 0xD0)
+  uint8_t readIO(int n);
+  void writeIO(int n, uint8_t v);
  private:
   RomImage rom_;
   FdcStyle style_;

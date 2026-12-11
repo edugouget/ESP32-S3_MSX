@@ -1,0 +1,21 @@
+# Generic MSX2+ Brazilian - converted from blueMSX "MSX2+ - Brazilian" (config.ini).
+# Copy these ROMs of that blueMSX machine to /openmsx/bios/msx2p_br:
+#   Msx2pb.rom, Msx2pextb.rom, MICROSOLDISK.ROM, MSXKANJI.rom, XBASIC2.rom
+#
+# Differences from blueMSX:
+# - Slot 0 is not expanded (blueMSX: main ROM in 0-0 and MSX-MUSIC in 0-2). The DDX
+#   (Microsol) disk kernel switches slots with its own RAM routines and hangs at boot when
+#   the BIOS is in an expanded slot 0. Without MSX-MUSIC, slot 0 does not need subslots.
+# - Not converted (not emulated): MSX2PMUS.rom (MSX-MUSIC: without the FM chip, software
+#   would detect it and play silence), KANJI.rom (Kanji font, ports D8-DB), MOONSOUND.rom.
+# - Slot 2 is a plain cartridge slot (blueMSX: expanded, cartridge B in 2-0).
+name       = MSX2+ Brazilian (blueMSX)
+model      = MSX2+
+rom        = 0   0000 msx2p_br/Msx2pb.rom                  # main BIOS + BASIC (32 KB)
+ram        = 3-0 512                                       # memory mapper (64 x 8 KB in blueMSX)
+rom        = 3-1 0000 msx2p_br/Msx2pextb.rom               # sub ROM
+rom        = 3-1 4000 msx2p_br/MSXKANJI.rom  optional      # Kanji BASIC (32 KB)
+disk       = 3-2 msx2p_br/MICROSOLDISK.ROM microsol        # DDX/Microsol disk interface
+rom        = 3-3 4000 msx2p_br/XBASIC2.rom  optional       # X-BASIC
+cartridge1 = 1
+cartridge2 = 2

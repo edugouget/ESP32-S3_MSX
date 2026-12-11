@@ -41,7 +41,7 @@ The modules are in `src/msx/`. The equivalent openMSX names are in parentheses.
 | PSG (`AY8910`) | `Sound.cpp` | 3 channels, noise and envelope. It also reads the joystick. |
 | PPI / keyboard (`MSXPPI`) | `MSXMotherBoard.cpp` | 11x8 matrix, CAPS LED and key click. |
 | RTC (`RP5C01`) | `MSXMotherBoard.cpp` | Clock registers and the CMOS RAM, saved on the card for each machine (`/openmsx/cmos`). The clock does not advance. |
-| Disk (`WD2793`, `PhilipsFDC`, `NationalFDC`) | `Devices.cpp` | 360/720 KB `.DSK` images on the SD card, drives A: and B:. Read, write and format. |
+| Disk (`WD2793`, `PhilipsFDC`, `NationalFDC`, `MicrosolFDC`) | `Devices.cpp` | 360/720 KB `.DSK` images on the SD card, drives A: and B:. Read, write and format. |
 | Panasonic disk (`TC8566AF`, `TurboRFDC`) | `Devices.cpp` | The uPD765 compatible controller of the FS-A1WX/WSX (and turboR), with the ROM in 16 KB banks. Same `.DSK` images, read by sector (no raw track or timing emulation). |
 | Sunrise IDE interface (`SunriseIDE`, `IDEHD`) | `Devices.cpp` | Flash ROM of up to 512 KB in 16 KB banks, IDE registers at 7C00–7EFF and an ATA hard disk (IDENTIFY, LBA sector read/write, software reset) in an image on the card. Without an image, it answers like a missing drive. |
 
@@ -59,7 +59,7 @@ model      = MSX2                                   # MSX1, MSX2 or MSX2+
 rom        = 0   0000 cbios/cbios_main_msx2.rom     # slot, address (hex), file
 rom        = 0   8000 cbios/cbios_logo_msx2.rom  optional
 rom        = 3-0 0000 cbios/cbios_sub.rom
-disk       = 3-1 cbios/cbios_disk.rom national      # national, philips or tc8566af
+disk       = 3-1 cbios/cbios_disk.rom national      # national, philips, tc8566af or microsol
 ram        = 3-2 256                                # slot, KB (memory mapper)
 cartridge1 = 1
 cartridge2 = 2                                      # "none": no such cartridge
@@ -84,6 +84,10 @@ same machines, built into the program:
 | `11_msx2p_original.txt` | MSX2+ (original BIOS) | `msx2p.rom`, `msx2pext.rom`, `disk.rom` (optional) | Philips |
 | `12_msx2_original.txt` | MSX2 (original BIOS) | `msx2.rom`, `msx2ext.rom`, `disk.rom` (optional) | Philips |
 | `13_msx1_original.txt` | MSX1 (original BIOS) | `msx.rom`, `disk.rom` (optional) | Philips |
+
+`sd_example/openmsx/machines/14_msx2p_brazilian.txt` is the blueMSX "MSX2+ - Brazilian"
+machine converted (copy it to the card's machines folder and its ROMs to
+`/openmsx/bios/msx2p_br`). The file lists what differs from blueMSX.
 
 The machine in use is saved in `/openmsx/emulator.cfg` by its file name and starts again at
 the next power-on. If that machine is gone or does not start (a missing BIOS file, an error in
@@ -112,7 +116,10 @@ The disk interface type must match the ROM:
   Sony HB-F700 (the default);
 - `national`: WD2793 with registers at 0x7F80 (`cbios_disk.rom` uses this one);
 - `tc8566af`: the Panasonic controller (FS-A1WX, FS-A1WSX and turboR), with registers at
-  0x7FF8–0x7FFB (and the turboR's 0x7FF2–0x7FF5) and the ROM bank switch at 0x7FF0.
+  0x7FF8–0x7FFB (and the turboR's 0x7FF2–0x7FF5) and the ROM bank switch at 0x7FF0;
+- `microsol`: the Brazilian Microsol/DDX interface (`MICROSOLDISK.ROM`), a WD2793 on I/O ports
+  0xD0–0xD4, with the 16 KB ROM mirrored in all four pages. Its DOS kernel switches slots with
+  its own routines, so keep the BIOS in a slot that is not expanded (`rom = 0 0000 ...`).
 
 ### Sunrise IDE interface (hard disk)
 

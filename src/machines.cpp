@@ -218,6 +218,7 @@ bool parse(const String& text, Def& d) {
           if (takeLastWord(q, re, "national")) p.fdc = msx::FdcStyle::NATIONAL;
           else if (takeLastWord(q, re, "philips")) p.fdc = msx::FdcStyle::PHILIPS;
           else if (takeLastWord(q, re, "tc8566af")) p.fdc = msx::FdcStyle::TC8566AF;
+          else if (takeLastWord(q, re, "microsol")) p.fdc = msx::FdcStyle::MICROSOL;
           if (!p.optional) p.optional = takeOptional(q, re);
         }
         trim(q, re);

@@ -12,7 +12,7 @@
     rom        = 0   8000 cbios/cbios_logo_msx2.rom  optional
     rom        = 3-0 0000 cbios/cbios_sub.rom
     ram        = 3-2 256              slot and size in KB (memory mapper)
-    disk       = 3-1 cbios/cbios_disk.rom national   (or philips, or tc8566af)
+    disk       = 3-1 cbios/cbios_disk.rom national   (or philips, tc8566af, microsol)
     ide        = 3-3 sunrise/nextor.rom             Sunrise IDE interface (ROM up to 512 KB)
     cartridge1 = 1                    cartridge slots (default 1 and 2)
     cartridge2 = 2                    ("none": the machine has no such cartridge)

@@ -878,6 +878,10 @@ void DiskInterface::writeTc(uint16_t a, uint8_t v) {
 const uint8_t* DiskInterface::readBlock(int b) {
   // TC8566AF: everything goes through read() (the bank switch would change blocks already mapped)
   if (style_ == FdcStyle::TC8566AF) return nullptr;
+  // Microsol: the registers are I/O ports and the 16 KB ROM is mirrored in all 4 pages
+  // (like openMSX's MicrosolFDC: no rom_visibility limit)
+  if (style_ == FdcStyle::MICROSOL)
+    return rom_.valid() && rom_.size >= 0x4000 ? rom_.data + (b & 1) * 0x2000 : nullptr;
   // 16 KB ROM at 0x4000..0xBFFF (mirrored); the blocks with FDC registers
   // (0x6000..0x7FFF and 0xA000..0xBFFF) go through read()
   if (b < 2 || b > 5 || b == 3 || b == 5 || !rom_.valid()) return nullptr;
@@ -889,6 +893,10 @@ uint8_t DiskInterface::read(uint16_t a) {
     if ((a & 0x3FFF) >= 0x3FF0) return readTc(a);
     if (a < 0x4000 || a >= 0x8000) return 0xFF;
     const uint32_t off = (uint32_t)bank_ * 0x4000 + (a & 0x3FFF);
+    return off < rom_.size ? rom_.data[off] : 0xFF;
+  }
+  if (style_ == FdcStyle::MICROSOL) {
+    const uint32_t off = a & 0x3FFF;
     return off < rom_.size ? rom_.data[off] : 0xFF;
   }
   if (a < 0x4000 || a >= 0xC000) return 0xFF;
@@ -927,11 +935,41 @@ uint8_t DiskInterface::read(uint16_t a) {
   return off < rom_.size ? rom_.data[off] : 0xFF;
 }
 
+uint8_t DiskInterface::readIO(int n) {
+  switch (n) {
+    case 0: return fdc_.status();
+    case 1: return fdc_.track();
+    case 2: return fdc_.sector();
+    case 3: return fdc_.data();
+    case 4: {
+      uint8_t v = 0x7F;
+      if (fdc_.irq()) v |= 0x80;
+      if (fdc_.drq()) v &= ~0x40;
+      return v;
+    }
+    default: return 0xFF;
+  }
+}
+
+void DiskInterface::writeIO(int n, uint8_t v) {
+  switch (n) {
+    case 0: fdc_.command(v); break;
+    case 1: fdc_.setTrack(v); break;
+    case 2: fdc_.setSector(v); break;
+    case 3: fdc_.writeData(v); break;
+    case 4:   // bits 0-3 drive A..D, 4 side, 5 motor (only A: and B: exist here)
+      fdc_.select((v & 0x0F) == 1 ? 0 : (v & 0x0F) == 2 ? 1 : -1, (v >> 4) & 1, v & 0x20);
+      break;
+    default: break;
+  }
+}
+
 void DiskInterface::write(uint16_t a, uint8_t v) {
   if (style_ == FdcStyle::TC8566AF) {
     writeTc(a, v);
     return;
   }
+  if (style_ == FdcStyle::MICROSOL) return;   // registers on I/O ports only
   if (a < 0x4000 || a >= 0xC000) return;
   if (style_ == FdcStyle::PHILIPS) {
     switch (a & 0x3FFF) {
