@@ -1,25 +1,27 @@
 /*
-  Emulador MSX para ESP32-S3 (N16R8)
+  MSX emulator for the ESP32-S3 (N16R8)
 
-  - CPU Z80, VDP TMS9918/V9938/V9958, PSG, SCC, PPI, RTC, memory mapper, mappers de
-    cartucho e interface de disco WD2793, com a arquitetura do openMSX
-    (https://github.com/openmsx/openmsx) simplificada para o microcontrolador.
-  - LCD 3.5" ILI9486 480x320 + touch XPT2046, teclado USB na porta host e cartão microSD:
-    mesmo hardware e módulos do ESP32-S3_Writerdeck_LCD.
+  - Z80 CPU, TMS9918/V9938/V9958 VDP, PSG, SCC, PPI, RTC, memory mapper, cartridge mappers,
+    WD2793 and TC8566AF disk interfaces and the Sunrise IDE interface, following the
+    architecture of openMSX (https://github.com/openmsx/openmsx), simplified for the
+    microcontroller.
+  - 3.5" ILI9486 480x320 LCD + XPT2046 touch, USB keyboard on the host port and a microSD card:
+    same hardware and modules as the ESP32-S3_Writerdeck_LCD.
 
-  Núcleo 1: emulação (loop do Arduino). Núcleo 0: envio ao LCD e USB host.
+  Core 1: emulation (Arduino loop). Core 0: LCD output and USB host.
 */
 #include <Arduino.h>
 
 #include "Display.h"
 #include "audio.h"
-#include "cartao.h"
 #include "config.h"
 #include "debug.h"
-#include "disco_sd.h"
-#include "emulador.h"
+#include "emulator.h"
+#include "lang.h"
 #include "lcd.h"
 #include "menu.h"
+#include "sd_card.h"
+#include "storage.h"
 #include "usb_keyboard.h"
 
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
@@ -28,28 +30,38 @@ void setup() {
   Serial.begin(115200);
   debugBegin();
   delay(200);
-  DBG(DBG_SYS, "Emulador MSX ESP32-S3 - PSRAM %u bytes livres", (unsigned)ESP.getFreePsram());
+  DBG(DBG_SYS, "MSX emulator ESP32-S3 - %u bytes of free PSRAM", (unsigned)ESP.getFreePsram());
 
-  lcdIniciar();
-  if (!UsbKeyboard::begin()) DBG(DBG_SYS, "USB host nao iniciou");
-  if (!discosd::montar(PIN_SD_CS, spiLcd(), SD_FREQUENCIA)) {
-    DBG(DBG_SYS, "Cartao SD: %s", discosd::erro());
+  lcdBegin();
+  if (!UsbKeyboard::begin()) DBG(DBG_SYS, "USB host did not start");
+  if (!sdcard::mount(PIN_SD_CS, lcdSpi(), SD_FREQUENCY)) {
+    DBG(DBG_SYS, "SD card: %s", sdcard::error());
   } else {
-    DBG(DBG_SYS, "Cartao SD %s montado", discosd::formato());
-    // Cria /openmsx e grava o que faltar (C-BIOS, LEIA-ME). O resto do cartão não é tocado.
-    menu::mensagem("Preparando o cartao SD", "Conferindo a pasta /openmsx...", false);
-    if (!cartao::preparar()) {
-      menu::mensagem("Cartao SD", "Nao foi possivel criar /openmsx no cartao (protegido contra gravacao?).", false);
+    DBG(DBG_SYS, "SD card %s mounted", sdcard::fsType());
+    // The language comes from emulator.cfg, read before the first message
+    storage::loadSettings();
+    lang::set(lang::fromCode(storage::setting("language", "en").c_str()));
+    // Creates /openmsx and writes what is missing (C-BIOS, README). The rest of the card is not touched.
+    menu::message(TR("Preparing the SD card", "Preparando o cartao SD"),
+                  TR("Checking the /openmsx folder...", "Conferindo a pasta /openmsx..."), false);
+    if (!storage::prepare()) {
+      menu::message(TR("SD card", "Cartao SD"),
+                    TR("Could not create /openmsx on the card (write protected?).",
+                       "Nao foi possivel criar /openmsx no cartao (protegido contra gravacao?)."),
+                    false);
       delay(4000);
     }
   }
-  lcdPrepararToque();
+  lcdSetupTouch();
 
-  audio::iniciar();
-  if (!display::iniciar()) {
-    menu::mensagem("Erro", "Sem memoria para os quadros de video (PSRAM ligada?)", true);
+  audio::begin();
+  if (!display::begin()) {
+    menu::message(TR("Error", "Erro"),
+                  TR("Not enough memory for the video frames (is the PSRAM enabled?)",
+                     "Sem memoria para os quadros de video (PSRAM ligada?)"),
+                  true);
   }
-  emulador::iniciar();
+  emulator::begin();
 }
 
-void loop() { emulador::passo(); }
+void loop() { emulator::step(); }

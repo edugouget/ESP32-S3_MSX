@@ -1,11 +1,11 @@
 #pragma once
 /*
-  Z80.h - CPU Z80 do MSX (equivalente ao MSXCPU/CPUCore do openMSX, simplificado).
+  Z80.h - The MSX Z80 CPU (equivalent to openMSX's MSXCPU/CPUCore, simplified).
 
-  - Todas as instruções documentadas e as não documentadas usadas pelos jogos (IXh/IXl,
-    SLL, DDCB com cópia no registrador, flags X/Y).
-  - Contagem de ciclos com o ciclo de espera M1 do MSX (+1 ciclo por busca de opcode).
-  - Interrupção por nível (o VDP mantém a linha /INT ativa até o status ser lido).
+  - All documented instructions and the undocumented ones used by games (IXh/IXl,
+    SLL, DDCB with copy to a register, X/Y flags).
+  - Cycle counting with the MSX M1 wait state (+1 cycle per opcode fetch).
+  - Level-triggered interrupt (the VDP keeps /INT active until the status is read).
 */
 #include <stdint.h>
 
@@ -18,35 +18,35 @@ class Z80 {
   explicit Z80(MSXMotherBoard& mb);
   void reset();
 
-  // Executa até consumir 'ciclos' (pode passar um pouco). Devolve os ciclos executados.
-  int run(int ciclos);
+  // Runs until 'cycles' are used (may go a little over). Returns the cycles executed.
+  int run(int cycles);
 
-  void setIRQ(bool ativa) { irq_ = ativa; }
+  void setIRQ(bool active) { irq_ = active; }
   uint16_t pc() const { return pc_.w; }
-  int restante() const { return ciclos_; }   // ciclos que faltam no run() atual
+  int remaining() const { return cycles_; }   // cycles left in the current run()
 
  private:
   union Par {
     uint16_t w;
-    struct { uint8_t l, h; } b;   // Xtensa é little-endian
+    struct { uint8_t l, h; } b;   // Xtensa is little-endian
   };
 
   MSXMotherBoard& mb_;
   Par af_, bc_, de_, hl_, ix_, iy_, sp_, pc_;
   uint16_t af2_, bc2_, de2_, hl2_;
-  uint16_t wz_;          // MEMPTR (flags X/Y do BIT n,(HL))
-  uint8_t i_, r_, r7_;   // r7_ = bit 7 do R (não muda com o incremento)
-  bool iff1_, iff2_, halt_, eiAtraso_, irq_;
+  uint16_t wz_;          // MEMPTR (X/Y flags of BIT n,(HL))
+  uint8_t i_, r_, r7_;   // r7_ = bit 7 of R (not changed by the increment)
+  bool iff1_, iff2_, halt_, eiDelay_, irq_;
   uint8_t im_;
-  int ciclos_;           // ciclos que faltam no run() atual
+  int cycles_;           // cycles left in the current run()
 
-  // Acesso à memória e às portas (MSXMotherBoard)
+  // Memory and port access (MSXMotherBoard)
   inline uint8_t rd(uint16_t a);
   inline void wr(uint16_t a, uint8_t v);
   inline uint8_t in(uint16_t p);
   inline void out(uint16_t p, uint8_t v);
 
-  inline uint8_t busca();          // busca de opcode (M1): R++ e ciclo de espera
+  inline uint8_t fetch();          // opcode fetch (M1): R++ and wait state
   inline uint8_t imm8();
   inline uint16_t imm16();
   inline uint16_t rd16(uint16_t a);
@@ -77,7 +77,7 @@ class Z80 {
   void execED();
   void execIndex(Par& xy);
   void execIndexCB(Par& xy);
-  void interrupcao();
+  void interrupt();
 };
 
 }  // namespace msx

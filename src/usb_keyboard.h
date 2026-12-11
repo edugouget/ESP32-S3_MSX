@@ -3,14 +3,14 @@
 
 #include "HIDReportParser.h"   // MouseInput
 
-// Driver mínimo de USB Host para teclado HID (protocolo boot) no ESP32-S3.
-// Roda em duas tasks no core 0 e entrega eventos por fila.
+// Minimal USB Host driver for an HID keyboard (boot protocol) on the ESP32-S3.
+// Runs in two tasks on core 0 and delivers events through a queue.
 
 struct KeyEvent {
   uint8_t keycode;    // HID usage (0x04 = 'a' ...)
-  uint8_t modifiers;  // bitmask: bit0 LCtrl, 1 LShift, 2 LAlt, 3 LGui, 4..7 lado direito
-  bool pressed;       // true = pressionou, false = soltou
-  char ascii;         // caractere imprimível (layout US) ou 0
+  uint8_t modifiers;  // bitmask: bit0 LCtrl, 1 LShift, 2 LAlt, 3 LGui, 4..7 right side
+  bool pressed;       // true = pressed, false = released
+  char ascii;         // printable character (US layout) or 0
 };
 
 struct KeyboardStatus {
@@ -22,51 +22,51 @@ struct KeyboardStatus {
   bool capsLock;
   bool numLock;
   bool scrollLock;
-  uint32_t reports;  // relatórios HID recebidos
-  uint32_t errors;   // erros de transferência
+  uint32_t reports;  // HID reports received
+  uint32_t errors;   // transfer errors
 };
 
-// Um dispositivo USB com ao menos uma interface HID aberta (para mostrar na tela)
-struct DispositivoUsb {
+// A USB device with at least one open HID interface (to show on the screen)
+struct UsbDevice {
   uint8_t addr;
   uint16_t vid, pid;
-  char nome[32];      // "product" do USB (ou fabricante, ou "VID:PID")
-  bool teclado, mouse, midia;
+  char name[32];      // USB "product" (or manufacturer, or "VID:PID")
+  bool keyboard, mouse, media;
 };
 
 namespace UsbKeyboard {
-// Instala o USB Host e inicia as tasks. Chamar uma vez no setup().
+// Installs the USB Host and starts the tasks. Call once in setup().
 bool begin();
 
-// Retira um evento da fila (não bloqueia). Retorna false se vazia.
+// Takes an event from the queue (does not block). Returns false if empty.
 bool poll(KeyEvent &ev);
 
-// Cópia do estado atual (thread-safe).
+// Copy of the current state (thread-safe).
 KeyboardStatus status();
 
-// true se há uma interface HID que NÃO é teclado boot (mouse, etc.) e nenhum teclado.
-// (Dispositivos não-HID não geram aviso: a biblioteca HID só informa interfaces HID.)
-bool outroDispositivo();
+// true if there is an HID interface that is NOT a boot keyboard (mouse, etc.) and no keyboard.
+// (Non-HID devices give no notice: the HID library only reports HID interfaces.)
+bool otherDevice();
 
-// Imprime contadores e estado do USB na Serial (categoria SYS).
+// Prints USB counters and state on Serial (SYS category).
 void printStats();
 
-// Modo ponte (app USB HID -> BLE). Com callbacks ligados, os relatórios vão para eles
-// e o teclado NÃO gera teclas locais (nem muda Caps/Num: quem manda é o PC, por
-// definirLeds). Os callbacks rodam na task do driver USB (núcleo 0): sejam rápidos.
-// Passe nullptr nos três para voltar ao normal.
-using CbTeclado = void (*)(const uint8_t *relatorio8);   // boot: [mods][0][6 teclas]
-using CbMouse = void (*)(const MouseInput &m);
-using CbMidia = void (*)(const uint16_t *usos, size_t n);
-void modoPonte(CbTeclado teclado, CbMouse mouse, CbMidia midia);
+// Bridge mode (USB HID -> BLE app). With callbacks set, the reports go to them and the
+// keyboard does NOT generate local keys (nor change Caps/Num: the PC decides, through
+// setLeds). The callbacks run in the USB driver task (core 0): keep them fast.
+// Pass nullptr to all three to go back to normal.
+using KeyboardCb = void (*)(const uint8_t *report8);   // boot: [mods][0][6 keys]
+using MouseCb = void (*)(const MouseInput &m);
+using MediaCb = void (*)(const uint16_t *usages, size_t n);
+void bridgeMode(KeyboardCb keyboard, MouseCb mouse, MediaCb media);
 
-// LEDs vindos do PC pela ponte (bit0 Num, bit1 Caps, bit2 Scroll): atualiza o estado
-// e acende os LEDs do teclado físico.
-void definirLeds(uint8_t leds);
+// LEDs coming from the PC through the bridge (bit0 Num, bit1 Caps, bit2 Scroll): updates
+// the state and lights the LEDs of the physical keyboard.
+void setLeds(uint8_t leds);
 
-// Copia a lista de dispositivos USB conectados. Devolve quantos.
-int dispositivos(DispositivoUsb *out, int max);
+// Copies the list of connected USB devices. Returns how many.
+int devices(UsbDevice *out, int max);
 
-// Nome curto de teclas especiais (Enter, F1, Seta...) ou nullptr.
+// Short name of special keys (Enter, F1, arrows...) or nullptr.
 const char *keyName(uint8_t keycode);
 }  // namespace UsbKeyboard

@@ -1,19 +1,19 @@
 #pragma once
 /*
-  Display.h - Leva os quadros do MSX ao LCD de 480x320 (tarefa própria no núcleo 0).
+  Display.h - Takes the MSX frames to the 480x320 LCD (its own task on core 0).
 
-  Adaptação de resolução (o MSX2 tem linhas de 512 pixels e 212 linhas; o LCD tem 480x320):
-    - Vertical: 1,5x (212 -> 318 linhas, 192 -> 288), cada par de linhas vira três.
-    - Linhas de 256 pixels (SCREEN 1..5, 8, 10..12): 1,5x -> 384 pixels, centralizado.
-    - Linhas de 512 pixels (SCREEN 6 e 7): 512 -> 480, juntando 16 pixels em 15 (os dois
-      pixels de cada junção são misturados, nada some).
-    - TEXT2 (80 colunas, SCREEN 0 WIDTH 80): o texto ocupa exatamente os 480 pixels do meio
-      da linha de 512, então vai 1:1 (sem perder nitidez).
-  Modo "Nítido": sem ampliar (256 -> 256, 512 -> 480 cortando as bordas; 1 linha = 1 linha).
+  Resolution adaptation (the MSX2 has 512 pixel lines and 212 lines; the LCD is 480x320):
+    - Vertical: 1.5x (212 -> 318 lines, 192 -> 288), every pair of lines becomes three.
+    - 256 pixel lines (SCREEN 1..5, 8, 10..12): 1.5x -> 384 pixels, centered.
+    - 512 pixel lines (SCREEN 6 and 7): 512 -> 480, joining 16 pixels into 15 (the two pixels
+      of each join are blended, nothing disappears). The same in both scales.
+    - TEXT2 (80 columns, SCREEN 0 WIDTH 80): the text fills exactly the middle 480 pixels of
+      the 512 pixel line; it is shrunk to leave a margin on each side (setMargin80).
+  "Sharp" scale: no enlargement (256 -> 256; 1 line = 1 line).
 
-  O SPI do LCD (20 MHz) não manda 60 quadros cheios por segundo: só as linhas que mudaram
-  desde o último quadro enviado são transmitidas. Se o LCD ficar para trás, quadros são
-  pulados (o emulador continua em tempo real).
+  The LCD SPI (20 MHz) cannot send 60 full frames per second: only the lines that changed
+  since the last frame sent are transmitted. If the LCD falls behind, frames are skipped
+  (the emulator keeps running in real time).
 */
 #include <Arduino.h>
 
@@ -21,19 +21,23 @@
 
 namespace display {
 
-enum class Escala : uint8_t { AMPLIADA, NITIDA };
+enum class Scale : uint8_t { SCALED, SHARP };
 
-bool iniciar();                       // aloca os quadros e cria a tarefa
-msx::Quadro* quadroParaDesenhar();    // quadro livre para o emulador desenhar (nullptr: pular)
-void quadroPronto(msx::Quadro* q);    // entrega o quadro desenhado
-void pausar(bool pausa);              // pausa a tarefa (menu usa o LCD diretamente)
-void redesenharTudo();                // o próximo quadro é enviado inteiro
-void definirEscala(Escala e);
-Escala escala();
-uint32_t quadrosPorSegundoLcd();      // quadros enviados ao LCD no último segundo
+bool begin();                         // allocates the frames and creates the task
+msx::Frame* frameToDraw();            // free frame for the emulator to draw (nullptr: skip)
+void frameReady(msx::Frame* f);       // hands over the drawn frame
+void pause(bool paused);              // pauses the task (the menu uses the LCD directly)
+void redrawAll();                     // the next frame is sent whole
+void setScale(Scale s);
+Scale scale();
+// Margin (pixels on each side) of the 80 column mode: the 480 text columns are shrunk
+// to 480 - 2 x margin (the panel hides a few pixels at the edges). 0 = 1:1, no margin.
+void setMargin80(int pixels);
+int margin80();
+uint32_t lcdFramesPerSecond();        // frames sent to the LCD in the last second
 
-#ifdef TESTE_HOST
-void enviarAgora(const msx::Quadro* q);   // teste no PC (tools/teste_host)
+#ifdef HOST_TEST
+void sendNow(const msx::Frame* f);    // test on the PC (tools/host_test)
 #endif
 
 }  // namespace display

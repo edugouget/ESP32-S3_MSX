@@ -1,0 +1,10 @@
+# Generic MSX2+ with the original BIOS: copy msx2p.rom (32 KB), msx2pext.rom (16 KB) and,
+# for floppy disks, disk.rom (16 KB, Philips/WD2793 style interface) to /openmsx/bios.
+name       = MSX2+ (original BIOS)
+model      = MSX2+
+rom        = 0   0000 msx2p.rom
+rom        = 3-0 0000 msx2pext.rom
+disk       = 3-1 disk.rom philips  optional
+ram        = 3-2 256
+cartridge1 = 1
+cartridge2 = 2

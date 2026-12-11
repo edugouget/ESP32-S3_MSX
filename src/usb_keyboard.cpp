@@ -1,19 +1,19 @@
-// Teclado USB via USB Host do ESP32-S3, usando a biblioteca HID corrigida em
-// lib/ESP32_USB_Host_HID (mesma do projeto ESP32S3-USB-HID-To-BLE, ver
+// USB keyboard through the ESP32-S3 USB Host, using the fixed HID library in
+// lib/ESP32_USB_Host_HID (the same as the ESP32S3-USB-HID-To-BLE project, see
 // lib/ESP32_USB_Host_HID/PATCHES.md).
 //
-// Pontos herdados daquele projeto:
-//  * enum_filter_cb: o core Arduino-ESP32 3.x vem com
-//    CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK=y. Sem este callback o
-//    ESP-IDF cancela a enumeração de TODO dispositivo, sem log nenhum.
-//  * Fila de eventos criada ANTES de hid_host_install().
-//  * Teclado em protocolo boot (relatório fixo de 8 bytes) + SET_IDLE(0).
-//  * Teclado em protocolo boot. Mouse e teclas multimídia (Consumer Control) são
-//    lidos em protocolo "report" e decodificados pelo report descriptor
-//    (HIDReportParser, do mesmo projeto); mouse sem descritor útil cai no boot.
-//  * Interfaces sem nada útil (vendor, etc.) não são abertas: o S3 tem só 8
-//    canais de host. O descritor delas é impresso para análise.
-//  * Modo ponte (app USB HID -> BLE): os relatórios vão crus para callbacks.
+// Points inherited from that project:
+//  * enum_filter_cb: Arduino-ESP32 core 3.x comes with
+//    CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK=y. Without this callback
+//    ESP-IDF cancels the enumeration of EVERY device, without any log.
+//  * The event queue is created BEFORE hid_host_install().
+//  * Keyboard in boot protocol (fixed 8 byte report) + SET_IDLE(0).
+//  * Mouse and multimedia keys (Consumer Control) are read in "report"
+//    protocol and decoded through the report descriptor (HIDReportParser,
+//    from the same project); a mouse without a useful descriptor falls back to boot.
+//  * Interfaces with nothing useful (vendor, etc.) are not opened: the S3 has only 8
+//    host channels. Their descriptor is printed for analysis.
+//  * Bridge mode (USB HID -> BLE app): the reports go raw to callbacks.
 
 #include "usb_keyboard.h"
 
@@ -25,54 +25,54 @@
 
 namespace {
 
-// --- estado ----------------------------------------------------------------
+// --- state -----------------------------------------------------------------
 struct HidEvent {
   hid_host_device_handle_t handle;
   hid_host_driver_event_t event;
 };
 
-QueueHandle_t s_hidEvents = nullptr;  // CONNECTED vindos do driver
-QueueHandle_t s_keyQueue = nullptr;   // KeyEvent para o app
+QueueHandle_t s_hidEvents = nullptr;  // CONNECTED events from the driver
+QueueHandle_t s_keyQueue = nullptr;   // KeyEvent for the app
 TaskHandle_t s_hidTask = nullptr;
 
-volatile hid_host_device_handle_t s_kbd = nullptr;  // teclado em uso
+volatile hid_host_device_handle_t s_kbd = nullptr;  // keyboard in use
 volatile bool s_ledsDirty = false;
-volatile bool s_otherDev = false;  // interface HID não-teclado presente
+volatile bool s_otherDev = false;  // non-keyboard HID interface present
 
 portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 KeyboardStatus s_status = {};
 uint8_t s_prevReport[8] = {};
 
-// Último dispositivo visto no enum_filter_cb (VID/PID não vêm na API HID).
+// Last device seen in enum_filter_cb (VID/PID do not come in the HID API).
 volatile uint16_t s_lastVid = 0, s_lastPid = 0;
 
-// --- interfaces abertas e dispositivos -------------------------------------
-enum class TipoIface : uint8_t { TECLADO, MOUSE_BOOT, RELATORIO };
+// --- open interfaces and devices ------------------------------------------
+enum class IfaceType : uint8_t { KEYBOARD, MOUSE_BOOT, REPORT };
 struct Iface {
   hid_host_device_handle_t h;
   uint8_t addr;
-  TipoIface tipo;
-  HIDLayout layout;   // só TipoIface::RELATORIO
+  IfaceType type;
+  HIDLayout layout;   // only IfaceType::REPORT
 };
 constexpr int MAX_IFACES = 8;
-constexpr int MAX_DISP = 6;
+constexpr int MAX_DEV = 6;
 Iface s_ifaces[MAX_IFACES] = {};
-DispositivoUsb s_disp[MAX_DISP] = {};
-int s_nDisp = 0;
+UsbDevice s_dev[MAX_DEV] = {};
+int s_nDev = 0;
 
-// Modo ponte
-volatile UsbKeyboard::CbTeclado s_cbTeclado = nullptr;
-volatile UsbKeyboard::CbMouse s_cbMouse = nullptr;
-volatile UsbKeyboard::CbMidia s_cbMidia = nullptr;
+// Bridge mode
+volatile UsbKeyboard::KeyboardCb s_cbKeyboard = nullptr;
+volatile UsbKeyboard::MouseCb s_cbMouse = nullptr;
+volatile UsbKeyboard::MediaCb s_cbMedia = nullptr;
 
-Iface *acharIface(hid_host_device_handle_t h) {
+Iface *findIface(hid_host_device_handle_t h) {
   for (auto &i : s_ifaces)
     if (i.h == h) return &i;
   return nullptr;
 }
 
-// UTF-16 do string descriptor -> ASCII (o que não for ASCII vira '?')
-void stringUsb(const usb_str_desc_t *d, char *out, size_t n) {
+// UTF-16 string descriptor -> ASCII (non-ASCII becomes '?')
+void usbString(const usb_str_desc_t *d, char *out, size_t n) {
   out[0] = 0;
   if (!d || d->bLength < 4) return;
   size_t k = 0;
@@ -84,49 +84,49 @@ void stringUsb(const usb_str_desc_t *d, char *out, size_t n) {
   while (k && out[k - 1] == ' ') out[--k] = 0;
 }
 
-// Registra a interface aberta e o dispositivo dono dela (VID/PID e nome do USB)
-void registrarIface(hid_host_device_handle_t h, uint8_t addr, TipoIface tipo, const HIDLayout *layout) {
-  DispositivoUsb novo = {};
-  novo.addr = addr;
-  usb_device_handle_t dev = hid_host_device_get_usb_handle(h);
+// Registers the open interface and the device that owns it (VID/PID and USB name)
+void registerIface(hid_host_device_handle_t h, uint8_t addr, IfaceType type, const HIDLayout *layout) {
+  UsbDevice found = {};
+  found.addr = addr;
+  usb_device_handle_t udev = hid_host_device_get_usb_handle(h);
   const usb_device_desc_t *dd = nullptr;
-  if (dev && usb_host_get_device_descriptor(dev, &dd) == ESP_OK && dd) {
-    novo.vid = dd->idVendor;
-    novo.pid = dd->idProduct;
+  if (udev && usb_host_get_device_descriptor(udev, &dd) == ESP_OK && dd) {
+    found.vid = dd->idVendor;
+    found.pid = dd->idProduct;
   }
-  usb_device_info_t info;
-  if (dev && usb_host_device_info(dev, &info) == ESP_OK) {
-    stringUsb(info.str_desc_product, novo.nome, sizeof(novo.nome));
-    if (!novo.nome[0]) stringUsb(info.str_desc_manufacturer, novo.nome, sizeof(novo.nome));
+  usb_device_info_t uinfo;
+  if (udev && usb_host_device_info(udev, &uinfo) == ESP_OK) {
+    usbString(uinfo.str_desc_product, found.name, sizeof(found.name));
+    if (!found.name[0]) usbString(uinfo.str_desc_manufacturer, found.name, sizeof(found.name));
   }
-  if (!novo.nome[0]) snprintf(novo.nome, sizeof(novo.nome), "%04X:%04X", novo.vid, novo.pid);
+  if (!found.name[0]) snprintf(found.name, sizeof(found.name), "%04X:%04X", found.vid, found.pid);
 
   portENTER_CRITICAL(&s_mux);
   for (auto &i : s_ifaces)
     if (!i.h) {
       i.h = h;
       i.addr = addr;
-      i.tipo = tipo;
+      i.type = type;
       if (layout) i.layout = *layout;
       break;
     }
-  DispositivoUsb *d = nullptr;
-  for (int k = 0; k < s_nDisp; k++)
-    if (s_disp[k].addr == addr) d = &s_disp[k];
-  if (!d && s_nDisp < MAX_DISP) {
-    d = &s_disp[s_nDisp++];
-    *d = novo;
+  UsbDevice *d = nullptr;
+  for (int k = 0; k < s_nDev; k++)
+    if (s_dev[k].addr == addr) d = &s_dev[k];
+  if (!d && s_nDev < MAX_DEV) {
+    d = &s_dev[s_nDev++];
+    *d = found;
   }
   if (d) {
-    if (tipo == TipoIface::TECLADO) d->teclado = true;
-    if (tipo == TipoIface::MOUSE_BOOT || (layout && layout->mouse.valid)) d->mouse = true;
-    if (layout && layout->consumer.valid) d->midia = true;
+    if (type == IfaceType::KEYBOARD) d->keyboard = true;
+    if (type == IfaceType::MOUSE_BOOT || (layout && layout->mouse.valid)) d->mouse = true;
+    if (layout && layout->consumer.valid) d->media = true;
   }
   portEXIT_CRITICAL(&s_mux);
-  DBG(DBG_USB, "  dispositivo addr %u: \"%s\" %04X:%04X", addr, novo.nome, novo.vid, novo.pid);
+  DBG(DBG_USB, "  device addr %u: \"%s\" %04X:%04X", addr, found.name, found.vid, found.pid);
 }
 
-void removerIface(hid_host_device_handle_t h) {
+void removeIface(hid_host_device_handle_t h) {
   portENTER_CRITICAL(&s_mux);
   uint8_t addr = 0;
   for (auto &i : s_ifaces)
@@ -137,17 +137,17 @@ void removerIface(hid_host_device_handle_t h) {
   bool restam = false;
   for (auto &i : s_ifaces) restam |= (i.h && i.addr == addr);
   if (addr && !restam) {
-    for (int k = 0; k < s_nDisp; k++)
-      if (s_disp[k].addr == addr) {
-        s_disp[k] = s_disp[--s_nDisp];
+    for (int k = 0; k < s_nDev; k++)
+      if (s_dev[k].addr == addr) {
+        s_dev[k] = s_dev[--s_nDev];
         break;
       }
   }
   portEXIT_CRITICAL(&s_mux);
 }
 
-// Relatórios de mouse/mídia em protocolo "report" (com ou sem report ID)
-void despacharRelatorio(const Iface &f, const uint8_t *data, size_t len) {
+// Mouse/media reports in "report" protocol (with or without report ID)
+void dispatchReport(const Iface &f, const uint8_t *data, size_t len) {
   uint8_t id = 0;
   if (f.layout.usesReportIds) {
     if (len < 1) return;
@@ -155,22 +155,22 @@ void despacharRelatorio(const Iface &f, const uint8_t *data, size_t len) {
     data++;
     len--;
   }
-  const UsbKeyboard::CbMouse cbm = s_cbMouse;
-  const UsbKeyboard::CbMidia cbc = s_cbMidia;
+  const UsbKeyboard::MouseCb cbm = s_cbMouse;
+  const UsbKeyboard::MediaCb cbc = s_cbMedia;
   if (f.layout.mouse.valid && id == f.layout.mouse.reportId) {
     if (cbm) cbm(HIDReportParser::decodeMouse(f.layout.mouse, data, len));
   } else if (f.layout.consumer.valid && id == f.layout.consumer.reportId) {
     if (cbc) {
-      uint16_t usos[4] = {0};
-      const size_t n = HIDReportParser::decodeConsumer(f.layout.consumer, data, len, usos, 4);
-      cbc(usos, n);
+      uint16_t usages[4] = {0};
+      const size_t n = HIDReportParser::decodeConsumer(f.layout.consumer, data, len, usages, 4);
+      cbc(usages, n);
     }
   }
 }
 
-// Mouse boot: [botões, X, Y] + roda opcional
-void despacharMouseBoot(const uint8_t *data, size_t len) {
-  const UsbKeyboard::CbMouse cbm = s_cbMouse;
+// Boot mouse: [buttons, X, Y] + optional wheel
+void dispatchBootMouse(const uint8_t *data, size_t len) {
+  const UsbKeyboard::MouseCb cbm = s_cbMouse;
   if (len < 3 || !cbm) return;
   MouseInput m;
   m.buttons = data[0];
@@ -200,7 +200,7 @@ const char kShift[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\n\x1b\b\t _+{}|~:\"~
 char toAscii(uint8_t code, uint8_t mods, bool caps) {
   if (code < 0x04 || code > 0x38) return 0;
   bool shift = mods & 0x22;
-  if (code <= 0x1D && caps) shift = !shift;  // letras
+  if (code <= 0x1D && caps) shift = !shift;  // letters
   return (shift ? kShift : kNormal)[code - 0x04];
 }
 
@@ -225,36 +225,36 @@ void pushEvent(uint8_t code, uint8_t mods, bool pressed) {
     portEXIT_CRITICAL(&s_mux);
     if (lockChanged) {
       s_ledsDirty = true;
-      if (s_hidTask) xTaskNotifyGive(s_hidTask);  // LEDs são enviados pela hid_task
+      if (s_hidTask) xTaskNotifyGive(s_hidTask);  // LEDs are sent by hid_task
     }
     ev.ascii = toAscii(code, mods, caps);
   }
-  // A fila é alimentada SEMPRE, fora do DBG: com o log de teclas desligado os argumentos do
-  // DBG não são avaliados (antes o xQueueSend ficava lá dentro e nenhuma tecla chegava).
+  // The queue is ALWAYS fed, outside DBG: with the key log off the DBG arguments are not
+  // evaluated (xQueueSend used to be in there, and no key arrived).
   const bool naFila = xQueueSend(s_keyQueue, &ev, 0) == pdTRUE;
-  if (!naFila) DBG(DBG_SYS, "USB: fila de teclas cheia, evento 0x%02X perdido", code);
+  if (!naFila) DBG(DBG_SYS, "USB: key queue full, event 0x%02X lost", code);
   const char *name = UsbKeyboard::keyName(code);
   DBG(DBG_KEY, "%s 0x%02X mods=0x%02X %s%c", pressed ? "DOWN" : "UP  ", code, mods,
       name ? name : "", (!name && ev.ascii >= 0x20 && ev.ascii < 0x7F) ? ev.ascii : ' ');
 }
 
-// Relatório boot: [mods][reservado][k1..k6]
+// Boot report: [mods][reserved][k1..k6]
 void handleBootReport(const uint8_t *r, size_t len) {
   if (len < 8) {
-    DBG(DBG_USB, "Relatório curto demais (%u bytes), ignorado", (unsigned)len);
+    DBG(DBG_USB, "Report too short (%u bytes), ignored", (unsigned)len);
     return;
   }
-  if (len > 8) DBG(DBG_USB, "Relatório com %u bytes (esperado 8 no modo boot) - usando os 8 primeiros", (unsigned)len);
+  if (len > 8) DBG(DBG_USB, "Report with %u bytes (8 expected in boot mode) - using the first 8", (unsigned)len);
 
   const uint8_t mods = r[0];
   const uint8_t *keys = r + 2;
   const uint8_t *prev = s_prevReport + 2;
 
-  if (keys[0] == 0x01) {  // ErrorRollOver: teclas demais ao mesmo tempo
-    DBG(DBG_KEY, "ErrorRollOver (fantasma) - relatório ignorado");
+  if (keys[0] == 0x01) {  // ErrorRollOver: too many keys at once
+    DBG(DBG_KEY, "ErrorRollOver (ghosting) - report ignored");
     return;
   }
-  if (mods != s_prevReport[0]) DBG(DBG_KEY, "Modificadores 0x%02X -> 0x%02X", s_prevReport[0], mods);
+  if (mods != s_prevReport[0]) DBG(DBG_KEY, "Modifiers 0x%02X -> 0x%02X", s_prevReport[0], mods);
 
   for (int i = 0; i < 6; i++)
     if (prev[i] > 0x01 && !contains(keys, prev[i])) pushEvent(prev[i], mods, false);
@@ -280,7 +280,7 @@ void resetKeyboardState() {
 
 void logErr(const char *what, esp_err_t err) {
   if (err == ESP_OK) DBG(DBG_USB, "  %s: OK", what);
-  else DBG(DBG_USB, "  %s: FALHOU (%s)", what, esp_err_to_name(err));
+  else DBG(DBG_USB, "  %s: FAILED (%s)", what, esp_err_to_name(err));
 }
 
 // --- USB Host lib ----------------------------------------------------------
@@ -288,11 +288,11 @@ void logErr(const char *what, esp_err_t err) {
 bool enumFilterCb(const usb_device_desc_t *d, uint8_t *bConfigurationValue) {
   s_lastVid = d->idVendor;
   s_lastPid = d->idProduct;
-  // Roda dentro da task do USB Host: printf direto, sem bloquear muito.
-  DBG(DBG_USB, "ENUM %04X:%04X  USB %X.%02X  classe %02X/%02X/%02X  EP0 %u  configs %u",
+  // Runs inside the USB Host task: direct printf, without blocking much.
+  DBG(DBG_USB, "ENUM %04X:%04X  USB %X.%02X  class %02X/%02X/%02X  EP0 %u  configs %u",
       d->idVendor, d->idProduct, d->bcdUSB >> 8, d->bcdUSB & 0xFF, d->bDeviceClass,
       d->bDeviceSubClass, d->bDeviceProtocol, d->bMaxPacketSize0, d->bNumConfigurations);
-  if (d->bDeviceClass == 0x09) DBG(DBG_USB, "  -> é um HUB USB");
+  if (d->bDeviceClass == 0x09) DBG(DBG_USB, "  -> it is a USB HUB");
   *bConfigurationValue = 1;
   return true;
 }
@@ -307,7 +307,7 @@ void usbLibTask(void *arg) {
 #endif
   const esp_err_t err = usb_host_install(&cfg);
   if (err != ESP_OK) {
-    DBG(DBG_USB, "usb_host_install FALHOU: %s", esp_err_to_name(err));
+    DBG(DBG_USB, "usb_host_install FAILED: %s", esp_err_to_name(err));
     vTaskDelete(nullptr);
   }
   xTaskNotifyGive(static_cast<TaskHandle_t>(arg));
@@ -316,14 +316,14 @@ void usbLibTask(void *arg) {
     uint32_t flags = 0;
     usb_host_lib_handle_events(portMAX_DELAY, &flags);
     if (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) {
-      DBG(DBG_USB, "Host lib: sem clientes, liberando dispositivos");
+      DBG(DBG_USB, "Host lib: no clients, freeing devices");
       usb_host_device_free_all();
     }
-    if (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) DBG(DBG_USB, "Host lib: todos os dispositivos liberados");
+    if (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) DBG(DBG_USB, "Host lib: all devices freed");
   }
 }
 
-// --- callbacks da biblioteca HID (rodam na task de fundo do driver) --------
+// --- HID library callbacks (they run in the driver background task) --------
 void interfaceCb(hid_host_device_handle_t h, const hid_host_interface_event_t event, void *) {
   hid_host_dev_params_t p;
   if (hid_host_device_get_params(h, &p) != ESP_OK) return;
@@ -333,7 +333,7 @@ void interfaceCb(hid_host_device_handle_t h, const hid_host_interface_event_t ev
       uint8_t data[64];
       size_t len = 0;
       if (hid_host_device_get_raw_input_report_data(h, data, sizeof(data), &len) != ESP_OK) {
-        DBG(DBG_USB, "Falha ao ler relatório (addr %u if %u)", p.addr, p.iface_num);
+        DBG(DBG_USB, "Failed to read report (addr %u if %u)", p.addr, p.iface_num);
         break;
       }
       s_reportCount++;
@@ -344,9 +344,9 @@ void interfaceCb(hid_host_device_handle_t h, const hid_host_interface_event_t ev
         DBG(DBG_RAW, "a%u i%u #%lu [%u] %s", p.addr, p.iface_num, (unsigned long)s_reportCount, (unsigned)len, hex);
       }
       if (h == s_kbd) {
-        const UsbKeyboard::CbTeclado cbt = s_cbTeclado;
+        const UsbKeyboard::KeyboardCb cbt = s_cbKeyboard;
         if (cbt) {
-          // Ponte: relatório cru para o BLE; aqui só o estado para a tela/@ST
+          // Bridge: raw report to BLE; here only the state for the screen/@ST
           if (len >= 8) {
             memcpy(s_prevReport, data, 8);
             portENTER_CRITICAL(&s_mux);
@@ -360,54 +360,54 @@ void interfaceCb(hid_host_device_handle_t h, const hid_host_interface_event_t ev
         }
         break;
       }
-      if (const Iface *f = acharIface(h)) {
-        if (f->tipo == TipoIface::MOUSE_BOOT) despacharMouseBoot(data, len);
-        else if (f->tipo == TipoIface::RELATORIO) despacharRelatorio(*f, data, len);
+      if (const Iface *f = findIface(h)) {
+        if (f->type == IfaceType::MOUSE_BOOT) dispatchBootMouse(data, len);
+        else if (f->type == IfaceType::REPORT) dispatchReport(*f, data, len);
       }
       break;
     }
 
     case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
       s_otherDev = false;
-      DBG(DBG_USB, "DESCONECTADO addr %u iface %u (%s)", p.addr, p.iface_num, protoName(p.proto));
+      DBG(DBG_USB, "DISCONNECTED addr %u iface %u (%s)", p.addr, p.iface_num, protoName(p.proto));
       if (h == s_kbd) {
         s_kbd = nullptr;
         resetKeyboardState();
-        DBG(DBG_USB, "Teclado removido. Relatórios recebidos: %lu, erros: %lu", (unsigned long)s_reportCount,
+        DBG(DBG_USB, "Keyboard removed. Reports received: %lu, errors: %lu", (unsigned long)s_reportCount,
             (unsigned long)s_errorCount);
       }
-      removerIface(h);
+      removeIface(h);
       logErr("hid_host_device_close", hid_host_device_close(h));
       break;
 
     case HID_HOST_INTERFACE_EVENT_TRANSFER_ERROR:
       s_errorCount++;
-      DBG(DBG_USB, "ERRO de transferência addr %u iface %u (total %lu)", p.addr, p.iface_num,
+      DBG(DBG_USB, "Transfer ERROR addr %u iface %u (total %lu)", p.addr, p.iface_num,
           (unsigned long)s_errorCount);
       break;
 
     default:
-      DBG(DBG_USB, "Evento de interface desconhecido %d", (int)event);
+      DBG(DBG_USB, "Unknown interface event %d", (int)event);
       break;
   }
 }
 
 void driverCb(hid_host_device_handle_t h, const hid_host_driver_event_t event, void *) {
   const HidEvent ev{h, event};
-  if (xQueueSend(s_hidEvents, &ev, 0) != pdTRUE) DBG(DBG_USB, "Fila de eventos HID cheia!");
+  if (xQueueSend(s_hidEvents, &ev, 0) != pdTRUE) DBG(DBG_USB, "HID event queue full!");
 }
 
-// --- task do app: abre interfaces e envia LEDs -----------------------------
-// Requisições de controle (SET_PROTOCOL, SET_REPORT...) bloqueiam até a
-// resposta, então NÃO podem rodar dentro dos callbacks do driver.
+// --- app task: opens interfaces and sends LEDs -----------------------------
+// Control requests (SET_PROTOCOL, SET_REPORT...) block until the
+// answer, so they CANNOT run inside the driver callbacks.
 void onConnected(hid_host_device_handle_t h) {
   hid_host_dev_params_t p;
   if (hid_host_device_get_params(h, &p) != ESP_OK) {
-    DBG(DBG_USB, "CONNECTED sem parâmetros válidos");
+    DBG(DBG_USB, "CONNECTED without valid parameters");
     return;
   }
-  DBG(DBG_USB, "INTERFACE HID addr %u iface %u subclasse %u (%s) protocolo %u (%s)", p.addr, p.iface_num,
-      p.sub_class, p.sub_class == HID_SUBCLASS_BOOT_INTERFACE ? "boot" : "sem boot", p.proto, protoName(p.proto));
+  DBG(DBG_USB, "INTERFACE HID addr %u iface %u subclass %u (%s) protocol %u (%s)", p.addr, p.iface_num,
+      p.sub_class, p.sub_class == HID_SUBCLASS_BOOT_INTERFACE ? "boot" : "no boot", p.proto, protoName(p.proto));
 
   size_t descLen = 0;
   const uint8_t *desc = hid_host_get_report_descriptor(h, &descLen);
@@ -416,60 +416,60 @@ void onConnected(hid_host_device_handle_t h) {
     snprintf(label, sizeof(label), "Report descriptor addr %u iface %u", p.addr, p.iface_num);
     DBG_HEX(DBG_DESC, label, desc, descLen);
   } else {
-    DBG(DBG_DESC, "  report descriptor indisponível");
+    DBG(DBG_DESC, "  report descriptor unavailable");
   }
 
-  const hid_host_device_config_t cfgIface = {.callback = interfaceCb, .callback_arg = nullptr};
+  const hid_host_device_config_t setupIface = {.callback = interfaceCb, .callback_arg = nullptr};
 
   if (p.proto != HID_PROTOCOL_KEYBOARD || p.sub_class != HID_SUBCLASS_BOOT_INTERFACE) {
-    // Mouse / multimídia: lidos pelo report descriptor (protocolo "report")
+    // Mouse / multimedia: read through the report descriptor ("report" protocol)
     const HIDLayout layout = HIDReportParser::parse(desc, descLen);
-    const bool relatorio = layout.mouse.valid || layout.consumer.valid;
-    const bool mouseBoot = !relatorio && p.proto == HID_PROTOCOL_MOUSE;
-    if (!relatorio && !mouseBoot) {
-      DBG(DBG_USB, "  -> nada util (nem teclado, mouse ou midia): interface NAO aberta");
+    const bool reportProto = layout.mouse.valid || layout.consumer.valid;
+    const bool mouseBoot = !reportProto && p.proto == HID_PROTOCOL_MOUSE;
+    if (!reportProto && !mouseBoot) {
+      DBG(DBG_USB, "  -> nothing useful (no keyboard, mouse or media): interface NOT opened");
       s_otherDev = true;
       return;
     }
-    DBG(DBG_USB, "  -> %s: mouse=%s(id %u) midia=%s(id %u)", relatorio ? "protocolo report" : "mouse boot",
-        layout.mouse.valid ? "sim" : "nao", layout.mouse.reportId, layout.consumer.valid ? "sim" : "nao",
+    DBG(DBG_USB, "  -> %s: mouse=%s(id %u) media=%s(id %u)", reportProto ? "report protocol" : "mouse boot",
+        layout.mouse.valid ? "yes" : "no", layout.mouse.reportId, layout.consumer.valid ? "yes" : "no",
         layout.consumer.reportId);
-    esp_err_t e = hid_host_device_open(h, &cfgIface);
+    esp_err_t e = hid_host_device_open(h, &setupIface);
     logErr("hid_host_device_open", e);
     if (e != ESP_OK) {
-      DBG(DBG_USB, "  (sem canais de host livres? o S3 tem 8, contando hub e EP0)");
+      DBG(DBG_USB, "  (no free host channels? the S3 has 8, counting hub and EP0)");
       return;
     }
     if (p.sub_class == HID_SUBCLASS_BOOT_INTERFACE)
-      logErr(relatorio ? "SET_PROTOCOL(report)" : "SET_PROTOCOL(boot)",
-             hid_class_request_set_protocol(h, relatorio ? HID_REPORT_PROTOCOL_REPORT : HID_REPORT_PROTOCOL_BOOT));
-    registrarIface(h, p.addr, relatorio ? TipoIface::RELATORIO : TipoIface::MOUSE_BOOT, relatorio ? &layout : nullptr);
+      logErr(reportProto ? "SET_PROTOCOL(report)" : "SET_PROTOCOL(boot)",
+             hid_class_request_set_protocol(h, reportProto ? HID_REPORT_PROTOCOL_REPORT : HID_REPORT_PROTOCOL_BOOT));
+    registerIface(h, p.addr, reportProto ? IfaceType::REPORT : IfaceType::MOUSE_BOOT, reportProto ? &layout : nullptr);
     e = hid_host_device_start(h);
     logErr("hid_host_device_start", e);
-    if (e != ESP_OK) removerIface(h);
+    if (e != ESP_OK) removeIface(h);
     return;
   }
   if (s_kbd != nullptr) {
-    DBG(DBG_USB, "  -> já existe um teclado em uso, este será ignorado");
+    DBG(DBG_USB, "  -> a keyboard is already in use, this one will be ignored");
     return;
   }
 
-  esp_err_t err = hid_host_device_open(h, &cfgIface);
+  esp_err_t err = hid_host_device_open(h, &setupIface);
   logErr("hid_host_device_open", err);
   if (err != ESP_OK) {
-    DBG(DBG_USB, "  (sem canais de host livres? o S3 tem 8, contando hub e EP0)");
+    DBG(DBG_USB, "  (no free host channels? the S3 has 8, counting hub and EP0)");
     return;
   }
   logErr("SET_PROTOCOL(boot)", hid_class_request_set_protocol(h, HID_REPORT_PROTOCOL_BOOT));
   logErr("SET_IDLE(0)", hid_class_request_set_idle(h, 0, 0));
 
   memset(s_prevReport, 0, sizeof(s_prevReport));
-  registrarIface(h, p.addr, TipoIface::TECLADO, nullptr);
+  registerIface(h, p.addr, IfaceType::KEYBOARD, nullptr);
   uint16_t vid = s_lastVid, pid = s_lastPid;
-  for (int k = 0; k < s_nDisp; k++)
-    if (s_disp[k].addr == p.addr) {
-      vid = s_disp[k].vid;
-      pid = s_disp[k].pid;
+  for (int k = 0; k < s_nDev; k++)
+    if (s_dev[k].addr == p.addr) {
+      vid = s_dev[k].vid;
+      pid = s_dev[k].pid;
     }
   s_kbd = h;
   portENTER_CRITICAL(&s_mux);
@@ -482,19 +482,19 @@ void onConnected(hid_host_device_handle_t h) {
   logErr("hid_host_device_start", err);
   if (err != ESP_OK) {
     s_kbd = nullptr;
-    removerIface(h);
+    removeIface(h);
     resetKeyboardState();
     return;
   }
   s_otherDev = false;
-  DBG(DBG_USB, "TECLADO PRONTO %04X:%04X (addr %u iface %u)", vid, pid, p.addr, p.iface_num);
-  s_ledsDirty = true;  // sincroniza LEDs com o estado interno
+  DBG(DBG_USB, "KEYBOARD READY %04X:%04X (addr %u iface %u)", vid, pid, p.addr, p.iface_num);
+  s_ledsDirty = true;  // syncs the LEDs with the internal state
 }
 
 void sendLeds() {
   hid_host_device_handle_t h = s_kbd;
   if (!h) return;
-  // Relatório de saída boot: bit0 Num, bit1 Caps, bit2 Scroll
+  // Boot output report: bit0 Num, bit1 Caps, bit2 Scroll
   uint8_t leds = (s_status.numLock ? 1 : 0) | (s_status.capsLock ? 2 : 0) | (s_status.scrollLock ? 4 : 0);
   const esp_err_t err = hid_class_request_set_report(h, HID_REPORT_TYPE_OUTPUT, 0, &leds, 1);
   DBG(DBG_USB, "LEDs Num=%u Caps=%u Scroll=%u -> %s", leds & 1, (leds >> 1) & 1, (leds >> 2) & 1,
@@ -506,7 +506,7 @@ void hidTask(void *) {
     HidEvent ev;
     if (xQueueReceive(s_hidEvents, &ev, pdMS_TO_TICKS(20)) == pdTRUE) {
       if (ev.event == HID_HOST_DRIVER_EVENT_CONNECTED) onConnected(ev.handle);
-      else DBG(DBG_USB, "Evento de driver desconhecido %d", (int)ev.event);
+      else DBG(DBG_USB, "Unknown driver event %d", (int)ev.event);
     }
     ulTaskNotifyTake(pdTRUE, 0);
     if (s_ledsDirty) {
@@ -523,31 +523,31 @@ const char *const kFKeys[] = {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F
 namespace UsbKeyboard {
 
 bool begin() {
-  DBG(DBG_USB, "Instalando USB Host (enum filter %s)...",
+  DBG(DBG_USB, "Installing USB Host (enum filter %s)...",
 #ifdef CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
-      "ATIVO"
+      "ACTIVE"
 #else
-      "não exigido"
+      "not required"
 #endif
   );
   s_keyQueue = xQueueCreate(64, sizeof(KeyEvent));
-  // A fila precisa existir ANTES de hid_host_install: o driver pode chamar
-  // driverCb assim que é instalado.
+  // The queue must exist BEFORE hid_host_install: the driver may call
+  // driverCb as soon as it is installed.
   s_hidEvents = xQueueCreate(10, sizeof(HidEvent));
   if (!s_keyQueue || !s_hidEvents) {
-    DBG(DBG_USB, "Sem memória para as filas");
+    DBG(DBG_USB, "Out of memory for the queues");
     return false;
   }
 
   if (xTaskCreatePinnedToCore(usbLibTask, "usb_lib", 4096, xTaskGetCurrentTaskHandle(), 2, nullptr, 0) != pdPASS) {
-    DBG(DBG_USB, "Falha ao criar task usb_lib");
+    DBG(DBG_USB, "Failed to create task usb_lib");
     return false;
   }
   if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) == 0) {
-    DBG(DBG_USB, "USB Host não respondeu em 1 s");
+    DBG(DBG_USB, "USB Host did not answer within 1 s");
     return false;
   }
-  DBG(DBG_USB, "USB Host instalado");
+  DBG(DBG_USB, "USB Host installed");
 
   const hid_host_driver_config_t cfg = {
       .create_background_task = true,
@@ -559,27 +559,27 @@ bool begin() {
   };
   const esp_err_t err = hid_host_install(&cfg);
   if (err != ESP_OK) {
-    DBG(DBG_USB, "hid_host_install FALHOU: %s", esp_err_to_name(err));
+    DBG(DBG_USB, "hid_host_install FAILED: %s", esp_err_to_name(err));
     return false;
   }
   if (xTaskCreatePinnedToCore(hidTask, "hid_app", 4096, nullptr, 2, &s_hidTask, 0) != pdPASS) {
-    DBG(DBG_USB, "Falha ao criar task hid_app");
+    DBG(DBG_USB, "Failed to create task hid_app");
     return false;
   }
-  DBG(DBG_USB, "Driver HID pronto - conecte o teclado na porta USB (OTG)");
+  DBG(DBG_USB, "HID driver ready - connect the keyboard to the USB (OTG) port");
   return true;
 }
 
-bool outroDispositivo() { return s_otherDev && s_kbd == nullptr; }
+bool otherDevice() { return s_otherDev && s_kbd == nullptr; }
 
-void modoPonte(CbTeclado teclado, CbMouse mouse, CbMidia midia) {
-  s_cbTeclado = teclado;
+void bridgeMode(KeyboardCb keyboard, MouseCb mouse, MediaCb media) {
+  s_cbKeyboard = keyboard;
   s_cbMouse = mouse;
-  s_cbMidia = midia;
-  DBG(DBG_USB, "Modo ponte %s", teclado ? "LIGADO (relatorios vao para o BLE)" : "desligado");
+  s_cbMedia = media;
+  DBG(DBG_USB, "Bridge mode %s", keyboard ? "ON (reports go to BLE)" : "off");
 }
 
-void definirLeds(uint8_t leds) {
+void setLeds(uint8_t leds) {
   portENTER_CRITICAL(&s_mux);
   s_status.numLock = leds & 1;
   s_status.capsLock = leds & 2;
@@ -589,10 +589,10 @@ void definirLeds(uint8_t leds) {
   if (s_hidTask) xTaskNotifyGive(s_hidTask);
 }
 
-int dispositivos(DispositivoUsb *out, int max) {
+int devices(UsbDevice *out, int max) {
   portENTER_CRITICAL(&s_mux);
-  const int n = s_nDisp < max ? s_nDisp : max;
-  for (int k = 0; k < n; k++) out[k] = s_disp[k];
+  const int n = s_nDev < max ? s_nDev : max;
+  for (int k = 0; k < n; k++) out[k] = s_dev[k];
   portEXIT_CRITICAL(&s_mux);
   return n;
 }
@@ -611,8 +611,8 @@ KeyboardStatus status() {
 
 void printStats() {
   const KeyboardStatus st = status();
-  DBG(DBG_SYS, "USB: teclado %s %04X:%04X | relatórios %lu | erros %lu | mods 0x%02X | Caps %u Num %u Scroll %u",
-      st.connected ? "CONECTADO" : "ausente", st.vid, st.pid, (unsigned long)s_reportCount,
+  DBG(DBG_SYS, "USB: keyboard %s %04X:%04X | reports %lu | errors %lu | mods 0x%02X | Caps %u Num %u Scroll %u",
+      st.connected ? "CONNECTED" : "absent", st.vid, st.pid, (unsigned long)s_reportCount,
       (unsigned long)s_errorCount, st.modifiers, st.capsLock, st.numLock, st.scrollLock);
 }
 
@@ -622,7 +622,7 @@ const char *keyName(uint8_t c) {
     case 0x29: return "Esc";
     case 0x2A: return "Bksp";
     case 0x2B: return "Tab";
-    case 0x2C: return "Espaco";
+    case 0x2C: return "Space";
     case 0x39: return "Caps";
     case 0x46: return "PrtSc";
     case 0x47: return "ScrLk";
@@ -633,10 +633,10 @@ const char *keyName(uint8_t c) {
     case 0x4C: return "Del";
     case 0x4D: return "End";
     case 0x4E: return "PgDn";
-    case 0x4F: return "Dir";
-    case 0x50: return "Esq";
-    case 0x51: return "Baixo";
-    case 0x52: return "Cima";
+    case 0x4F: return "Right";
+    case 0x50: return "Left";
+    case 0x51: return "Down";
+    case 0x52: return "Up";
     case 0x53: return "NumLk";
     default: break;
   }

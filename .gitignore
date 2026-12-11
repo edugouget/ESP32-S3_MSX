@@ -6,7 +6,9 @@
 logs/
 __pycache__/
 status_grafico/status_grafico_previa.png
-tools/teste_host/teste_host
-tools/teste_host/teste_display
 *.ppm
-tools/teste_host/teste_cartao
+tools/host_test/test_host
+tools/host_test/test_display
+tools/host_test/test_storage
+tools/host_test/test_tc8566af
+tools/host_test/test_ide

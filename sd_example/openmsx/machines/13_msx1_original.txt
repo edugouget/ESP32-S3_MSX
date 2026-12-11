@@ -1,0 +1,9 @@
+# Generic MSX1 with the original BIOS: copy msx.rom (32 KB) and, for floppy disks, disk.rom
+# (16 KB, Philips/WD2793 style interface) to /openmsx/bios.
+name       = MSX1 (original BIOS)
+model      = MSX1
+rom        = 0   0000 msx.rom
+disk       = 3-1 disk.rom philips  optional
+ram        = 3-2 64
+cartridge1 = 1
+cartridge2 = 2

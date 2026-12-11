@@ -1,0 +1,10 @@
+# MSX2 with C-BIOS (free, already on the card). No BASIC: runs cartridges and disks.
+name       = MSX2 (C-BIOS)
+model      = MSX2
+rom        = 0   0000 cbios/cbios_main_msx2.rom
+rom        = 0   8000 cbios/cbios_logo_msx2.rom  optional
+rom        = 3-0 0000 cbios/cbios_sub.rom
+disk       = 3-1 cbios/cbios_disk.rom national
+ram        = 3-2 256
+cartridge1 = 1
+cartridge2 = 2

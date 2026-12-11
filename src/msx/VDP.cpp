@@ -1,4 +1,4 @@
-// VDP.cpp - registradores, portas e desenho das linhas (ver VDP.h)
+// VDP.cpp - registers, ports and line drawing (see VDP.h)
 #include "VDP.h"
 
 #include <esp_heap_caps.h>
@@ -10,37 +10,37 @@ namespace msx {
 
 namespace {
 
-enum Modo { T1, T2, MC, G1, G2, G3, G4, G5, G6, G7 };
+enum Mode { T1, T2, MC, G1, G2, G3, G4, G5, G6, G7 };
 
-inline uint16_t troca(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
+inline uint16_t swap16(uint16_t c) { return (uint16_t)((c << 8) | (c >> 8)); }
 inline uint16_t rgb565(int r, int g, int b) {   // 0..255
-  return troca((uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)));
+  return swap16((uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)));
 }
 inline uint16_t rgb333(int r, int g, int b) {   // 0..7
   return rgb565(r * 255 / 7, g * 255 / 7, b * 255 / 7);
 }
 
-// Paleta fixa do TMS9918 (MSX1)
-const uint8_t PALETA_TMS[16][3] = {
+// Fixed palette of the TMS9918 (MSX1)
+const uint8_t TMS_PALETTE[16][3] = {
     {0, 0, 0},       {0, 0, 0},       {33, 200, 66},   {94, 220, 120},
     {84, 85, 237},   {125, 118, 252}, {212, 82, 77},   {66, 235, 245},
     {252, 85, 84},   {255, 121, 120}, {212, 193, 84},  {230, 206, 128},
     {33, 176, 59},   {201, 91, 186},  {204, 204, 204}, {255, 255, 255}};
 
-// Paleta inicial do V9938 (0x0GRB, igual à do openMSX)
-const uint16_t PALETA_V9938[16] = {0x000, 0x000, 0x611, 0x733, 0x117, 0x327, 0x151, 0x627,
+// Initial palette of the V9938 (0x0GRB, same as openMSX)
+const uint16_t V9938_PALETTE[16] = {0x000, 0x000, 0x611, 0x733, 0x117, 0x327, 0x151, 0x627,
                                    0x171, 0x373, 0x661, 0x664, 0x411, 0x265, 0x555, 0x777};
 
-// Cores fixas dos sprites na GRAPHIC7 (G, R, B em 3 bits)
+// Fixed sprite colors in GRAPHIC7 (G, R, B in 3 bits)
 const uint8_t SPRITE_G7[16][3] = {{0, 0, 0}, {0, 0, 2}, {3, 0, 0}, {3, 0, 2}, {0, 3, 0}, {0, 3, 2},
                                   {3, 3, 0}, {3, 3, 2}, {7, 4, 2}, {0, 0, 7}, {7, 0, 0}, {7, 0, 7},
                                   {0, 7, 0}, {0, 7, 7}, {7, 7, 0}, {7, 7, 7}};
 
-// Tabelas de cor fixas (iguais para todos os VDPs)
-struct TabelasCor {
+// Fixed color tables (the same for all VDPs)
+struct ColorTables {
   uint16_t g7[256];
   uint16_t spriteG7[16];
-  TabelasCor() {
+  ColorTables() {
     for (int i = 0; i < 256; i++) {
       const int g = i >> 5, r = (i >> 2) & 7, b = i & 3;
       g7[i] = rgb565(r * 255 / 7, g * 255 / 7, b * 255 / 3);
@@ -48,23 +48,23 @@ struct TabelasCor {
     for (int i = 0; i < 16; i++) spriteG7[i] = rgb333(SPRITE_G7[i][1], SPRITE_G7[i][0], SPRITE_G7[i][2]);
   }
 };
-TabelasCor* tabelas = nullptr;
+ColorTables* tables = nullptr;
 
-constexpr uint8_t MASCARA_V9938[48] = {
+constexpr uint8_t V9938_MASK[48] = {
     0x7E, 0x7F, 0x7F, 0xFF, 0x3F, 0xFF, 0x3F, 0xFF, 0xFB, 0xBF, 0x07, 0x03, 0xFF, 0xFF, 0x07, 0x0F,
     0x0F, 0xBF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x7F, 0x3F, 0x07, 0x00, 0x00, 0x00, 0x00,
     0xFF, 0x01, 0xFF, 0x03, 0xFF, 0x01, 0xFF, 0x03, 0xFF, 0x01, 0xFF, 0x03, 0xFF, 0x7F, 0xFF, 0x00};
-constexpr uint8_t MASCARA_TMS[8] = {0x03, 0xFB, 0x0F, 0xFF, 0x07, 0x7F, 0x07, 0xFF};
+constexpr uint8_t TMS_MASK[8] = {0x03, 0xFB, 0x0F, 0xFF, 0x07, 0x7F, 0x07, 0xFF};
 
 }  // namespace
 
-VDP::VDP(MSXMotherBoard& mb, VersaoVDP versao) : mb_(mb), versao_(versao) {
-  if (!tabelas) tabelas = new TabelasCor();
-  const uint32_t tam = versao == VersaoVDP::TMS9918 ? 0x4000 : 0x20000;
-  vramMask_ = tam - 1;
-  // VRAM na RAM interna (mais rápida); sem espaço, na PSRAM
-  vram_ = (uint8_t*)heap_caps_malloc(tam, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!vram_) vram_ = (uint8_t*)heap_caps_malloc(tam, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+VDP::VDP(MSXMotherBoard& mb, VdpVersion version) : mb_(mb), version_(version) {
+  if (!tables) tables = new ColorTables();
+  const uint32_t size = version == VdpVersion::TMS9918 ? 0x4000 : 0x20000;
+  vramMask_ = size - 1;
+  // VRAM in internal RAM (faster); without room, in PSRAM
+  vram_ = (uint8_t*)heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!vram_) vram_ = (uint8_t*)heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   reset();
 }
 
@@ -74,31 +74,31 @@ void VDP::reset() {
   if (vram_) memset(vram_, 0, vramMask_ + 1);
   memset(regs_, 0, sizeof(regs_));
   memset(status_, 0, sizeof(status_));
-  status_[1] = versao_ == VersaoVDP::V9958 ? 0x04 : 0x00;   // ID do VDP
+  status_[1] = version_ == VdpVersion::V9958 ? 0x04 : 0x00;   // VDP ID
   status_[2] = 0x0C;
   for (int i = 0; i < 16; i++) {
-    paleta_[i] = PALETA_V9938[i];
-    calcularPaleta(i);
+    palette_[i] = V9938_PALETTE[i];
+    computePalette(i);
   }
-  endereco_ = 0;
-  segundoByte_ = false;
-  latchPaleta_ = false;
-  cmd_.ativo = false;
-  atualizarIRQ();
+  address_ = 0;
+  secondByte_ = false;
+  paletteLatch_ = false;
+  cmd_.active = false;
+  updateIRQ();
 }
 
-void VDP::calcularPaleta(int i) {
-  if (versao_ == VersaoVDP::TMS9918) {
-    rgbPaleta_[i] = rgb565(PALETA_TMS[i][0], PALETA_TMS[i][1], PALETA_TMS[i][2]);
+void VDP::computePalette(int i) {
+  if (version_ == VdpVersion::TMS9918) {
+    rgbPalette_[i] = rgb565(TMS_PALETTE[i][0], TMS_PALETTE[i][1], TMS_PALETTE[i][2]);
   } else {
-    const uint16_t p = paleta_[i];
-    rgbPaleta_[i] = rgb333((p >> 4) & 7, (p >> 8) & 7, p & 7);
+    const uint16_t p = palette_[i];
+    rgbPalette_[i] = rgb333((p >> 4) & 7, (p >> 8) & 7, p & 7);
   }
 }
 
-int VDP::modo() const {
+int VDP::mode() const {
   const bool m1 = regs_[1] & 0x10, m2 = regs_[1] & 0x08;
-  if (versao_ == VersaoVDP::TMS9918) {
+  if (version_ == VdpVersion::TMS9918) {
     if (m1) return T1;
     if (m2) return MC;
     return (regs_[0] & 0x02) ? G2 : G1;
@@ -116,71 +116,71 @@ int VDP::modo() const {
   }
 }
 
-bool VDP::modoBitmap() const { const int m = modo(); return m >= G4; }
+bool VDP::isBitmapMode() const { const int m = mode(); return m >= G4; }
 
-void VDP::atualizarIRQ() {
+void VDP::updateIRQ() {
   const bool irq = ((status_[0] & 0x80) && (regs_[1] & 0x20)) || ((status_[1] & 0x01) && (regs_[0] & 0x10));
   mb_.cpuIRQ(irq);
 }
 
-// ---------------------------------------------------------------- VRAM pela CPU
-uint32_t VDP::enderecoCpu(uint32_t a) const {
-  const int m = modo();
+// ---------------------------------------------------------------- VRAM access by the CPU
+uint32_t VDP::cpuAddress(uint32_t a) const {
+  const int m = mode();
   if (m == G6 || m == G7) return ((a & 1) << 16) | ((a >> 1) & 0xFFFF);
   return a;
 }
 
-uint8_t VDP::lerVram() {
-  const uint8_t v = bufLeitura_;
-  bufLeitura_ = vram_[enderecoCpu(endereco_) & vramMask_];
-  endereco_ = (endereco_ + 1) & (versao_ == VersaoVDP::TMS9918 ? 0x3FFF : 0x1FFFF);
+uint8_t VDP::readVram() {
+  const uint8_t v = readBuffer_;
+  readBuffer_ = vram_[cpuAddress(address_) & vramMask_];
+  address_ = (address_ + 1) & (version_ == VdpVersion::TMS9918 ? 0x3FFF : 0x1FFFF);
   return v;
 }
 
-void VDP::escreverVram(uint8_t v) {
-  vram_[enderecoCpu(endereco_) & vramMask_] = v;
-  bufLeitura_ = v;
-  endereco_ = (endereco_ + 1) & (versao_ == VersaoVDP::TMS9918 ? 0x3FFF : 0x1FFFF);
+void VDP::writeVram(uint8_t v) {
+  vram_[cpuAddress(address_) & vramMask_] = v;
+  readBuffer_ = v;
+  address_ = (address_ + 1) & (version_ == VdpVersion::TMS9918 ? 0x3FFF : 0x1FFFF);
 }
 
-// ---------------------------------------------------------------- portas
-uint8_t VDP::lerPorta(uint8_t porta) {
-  switch (porta & 3) {
+// ---------------------------------------------------------------- ports
+uint8_t VDP::readPort(uint8_t port) {
+  switch (port & 3) {
     case 0:
-      segundoByte_ = false;
-      return lerVram();
+      secondByte_ = false;
+      return readVram();
     case 1: {
-      segundoByte_ = false;
-      if (versao_ == VersaoVDP::TMS9918) {
+      secondByte_ = false;
+      if (version_ == VdpVersion::TMS9918) {
         const uint8_t v = status_[0];
         status_[0] &= 0x1F;
-        atualizarIRQ();
+        updateIRQ();
         return v;
       }
       const int s = regs_[15] & 0x0F;
       switch (s) {
         case 0: {
           const uint8_t v = status_[0];
-          status_[0] &= 0x1F;   // limpa F, 5S e C
-          atualizarIRQ();
+          status_[0] &= 0x1F;   // clears F, 5S and C
+          updateIRQ();
           return v;
         }
         case 1: {
           const uint8_t v = status_[1];
-          status_[1] &= ~0x01;  // limpa FH
-          atualizarIRQ();
+          status_[1] &= ~0x01;  // clears FH
+          updateIRQ();
           return v;
         }
         case 2: {
           uint8_t v = status_[2] & ~0x60;
-          const int c = mb_.cicloNaLinha();
-          if (c >= 172) v |= 0x20;                                 // HR (borda/retraço horizontal)
-          if (mb_.linhaAtual() >= linhasAtivas()) v |= 0x40;       // VR
+          const int c = mb_.cycleInLine();
+          if (c >= 172) v |= 0x20;                                 // HR (horizontal border/retrace)
+          if (mb_.currentLine() >= activeLines()) v |= 0x40;       // VR
           return v | 0x0C;
         }
         case 7: {
           const uint8_t v = status_[7];
-          cmdLerCor();
+          cmdReadColor();
           return v;
         }
         case 9: return status_[9] | 0xFE;
@@ -191,122 +191,122 @@ uint8_t VDP::lerPorta(uint8_t porta) {
   }
 }
 
-void VDP::escreverPorta(uint8_t porta, uint8_t v) {
-  switch (porta & 3) {
+void VDP::writePort(uint8_t port, uint8_t v) {
+  switch (port & 3) {
     case 0:
-      segundoByte_ = false;
-      escreverVram(v);
+      secondByte_ = false;
+      writeVram(v);
       break;
     case 1:
-      if (!segundoByte_) {
+      if (!secondByte_) {
         latch_ = v;
-        segundoByte_ = true;
-        // TMS: o primeiro byte já altera a parte baixa do endereço
-        endereco_ = (endereco_ & ~0xFF) | v;
+        secondByte_ = true;
+        // TMS: the first byte already changes the low part of the address
+        address_ = (address_ & ~0xFF) | v;
       } else {
-        segundoByte_ = false;
+        secondByte_ = false;
         if (v & 0x80) {
-          escreverRegistrador(versao_ == VersaoVDP::TMS9918 ? (v & 7) : (v & 0x3F), latch_);
+          writeRegister(version_ == VdpVersion::TMS9918 ? (v & 7) : (v & 0x3F), latch_);
         } else {
-          endereco_ = (endereco_ & 0x1C000) | latch_ | ((v & 0x3F) << 8);
-          if (!(v & 0x40)) {   // leitura: já busca o primeiro byte
-            bufLeitura_ = vram_[enderecoCpu(endereco_) & vramMask_];
-            endereco_ = (endereco_ + 1) & (versao_ == VersaoVDP::TMS9918 ? 0x3FFF : 0x1FFFF);
+          address_ = (address_ & 0x1C000) | latch_ | ((v & 0x3F) << 8);
+          if (!(v & 0x40)) {   // read: prefetches the first byte
+            readBuffer_ = vram_[cpuAddress(address_) & vramMask_];
+            address_ = (address_ + 1) & (version_ == VdpVersion::TMS9918 ? 0x3FFF : 0x1FFFF);
           }
         }
       }
       break;
-    case 2:   // paleta
-      if (versao_ == VersaoVDP::TMS9918) break;
-      if (!latchPaleta_) {
-        bytePaleta_ = v;
-        latchPaleta_ = true;
+    case 2:   // palette
+      if (version_ == VdpVersion::TMS9918) break;
+      if (!paletteLatch_) {
+        paletteByte_ = v;
+        paletteLatch_ = true;
       } else {
-        latchPaleta_ = false;
+        paletteLatch_ = false;
         const int i = regs_[16] & 0x0F;
-        paleta_[i] = ((v & 7) << 8) | (bytePaleta_ & 0x77);
-        calcularPaleta(i);
+        palette_[i] = ((v & 7) << 8) | (paletteByte_ & 0x77);
+        computePalette(i);
         regs_[16] = (i + 1) & 0x0F;
       }
       break;
-    case 3: {   // registrador indireto (R17)
-      if (versao_ == VersaoVDP::TMS9918) break;
+    case 3: {   // indirect register (R17)
+      if (version_ == VdpVersion::TMS9918) break;
       const int r = regs_[17] & 0x3F;
-      if (r != 17) escreverRegistrador(r, v);
+      if (r != 17) writeRegister(r, v);
       if (!(regs_[17] & 0x80)) regs_[17] = (regs_[17] & 0x80) | ((r + 1) & 0x3F);
       break;
     }
   }
 }
 
-void VDP::escreverRegistrador(int r, uint8_t v) {
-  if (versao_ == VersaoVDP::TMS9918) {
-    regs_[r & 7] = v & MASCARA_TMS[r & 7];
-    if (r == 0 || r == 1) atualizarIRQ();
+void VDP::writeRegister(int r, uint8_t v) {
+  if (version_ == VdpVersion::TMS9918) {
+    regs_[r & 7] = v & TMS_MASK[r & 7];
+    if (r == 0 || r == 1) updateIRQ();
     return;
   }
   if (r >= 47) return;
-  if (versao_ == VersaoVDP::V9938 && r >= 25 && r <= 27) return;
-  v &= MASCARA_V9938[r];
+  if (version_ == VdpVersion::V9938 && r >= 25 && r <= 27) return;
+  v &= V9938_MASK[r];
   regs_[r] = v;
   switch (r) {
     case 0:
-    case 1: atualizarIRQ(); break;
-    case 14: endereco_ = (endereco_ & 0x3FFF) | ((uint32_t)(v & 7) << 14); break;
-    case 16: latchPaleta_ = false; break;
-    case 44: if (cmd_.ativo) cmdEscreverCor(); break;
-    case 46: iniciarComando(v); break;
+    case 1: updateIRQ(); break;
+    case 14: address_ = (address_ & 0x3FFF) | ((uint32_t)(v & 7) << 14); break;
+    case 16: paletteLatch_ = false; break;
+    case 44: if (cmd_.active) cmdWriteColor(); break;
+    case 46: startCommand(v); break;
     default: break;
   }
 }
 
-// ---------------------------------------------------------------- quadro / linhas
-void VDP::iniciarQuadro(Quadro* q, bool desenhar) {
-  quadro_ = q;
-  desenhar_ = desenhar && q;
+// ---------------------------------------------------------------- frame / lines
+void VDP::beginFrame(Frame* q, bool draw) {
+  frame_ = q;
+  draw_ = draw && q;
   if (q) {
-    q->linhas = linhasAtivas();
-    q->texto80 = modo() == T2;
+    q->lines = activeLines();
+    q->text80 = mode() == T2;
   }
-  // Piscar do TEXT2 (R13: tempo aceso / apagado em unidades de 10 quadros)
-  if (++contPiscar_ >= ((piscarAceso_ ? (regs_[13] >> 4) : (regs_[13] & 0x0F)) * 10)) {
-    contPiscar_ = 0;
-    if ((regs_[13] >> 4) && (regs_[13] & 0x0F)) piscarAceso_ = !piscarAceso_;
-    else piscarAceso_ = (regs_[13] >> 4) != 0;
+  // TEXT2 blinking (R13: on / off time in units of 10 frames)
+  if (++blinkCount_ >= ((blinkOn_ ? (regs_[13] >> 4) : (regs_[13] & 0x0F)) * 10)) {
+    blinkCount_ = 0;
+    if ((regs_[13] >> 4) && (regs_[13] & 0x0F)) blinkOn_ = !blinkOn_;
+    else blinkOn_ = (regs_[13] >> 4) != 0;
   }
 }
 
-void VDP::inicioVblank() {
+void VDP::startVblank() {
   status_[0] |= 0x80;
   status_[2] |= 0x40;
-  atualizarIRQ();
-  if (quadro_) quadro_->borda = corFundo();
+  updateIRQ();
+  if (frame_) frame_->border = backdropColor();
 }
 
-void VDP::fimQuadro() { status_[2] &= ~0x40; }
+void VDP::endFrame() { status_[2] &= ~0x40; }
 
-uint16_t VDP::corFundo() const {
-  const int m = modo();
-  if (m == G7) return tabelas->g7[regs_[7]];
-  if (m == G5) return rgbPaleta_[regs_[7] & 3];
-  return rgbPaleta_[regs_[7] & 0x0F];
+uint16_t VDP::backdropColor() const {
+  const int m = mode();
+  if (m == G7) return tables->g7[regs_[7]];
+  if (m == G5) return rgbPalette_[regs_[7] & 3];
+  return rgbPalette_[regs_[7] & 0x0F];
 }
 
-void VDP::linha(int l) {
-  // Interrupção de linha (V9938): linha (R19 - R23)
-  if (versao_ != VersaoVDP::TMS9918 && ((regs_[19] - regs_[23]) & 0xFF) == l) {
+void VDP::line(int l) {
+  // Line interrupt (V9938): line (R19 - R23)
+  if (version_ != VdpVersion::TMS9918 && ((regs_[19] - regs_[23]) & 0xFF) == l) {
     status_[1] |= 0x01;
-    atualizarIRQ();
+    updateIRQ();
   }
-  if (!desenhar_ || l >= Quadro::MAX_LINHAS) {
-    // Sem desenho (pulo de quadro): avalia os sprites só pela colisão
+  if (!draw_ || l >= Frame::MAX_LINES) {
+    // Not drawing (skipped frame): evaluates the sprites only for collisions
     if (regs_[1] & 0x40) sprites(l);
     return;
   }
-  bool largo = false;
-  uint16_t* out = quadro_->pix[l];
-  desenharLinha(l, out, largo);
-  quadro_->largo[l] = largo;
+  bool wide = false;
+  uint16_t* out = frame_->pix[l];
+  drawLine(l, out, wide);
+  frame_->wide[l] = wide;
 }
 
 uint16_t VDP::yjk(int y, int j, int k) const {
@@ -314,17 +314,17 @@ uint16_t VDP::yjk(int y, int j, int k) const {
   if (r < 0) r = 0; else if (r > 31) r = 31;
   if (g < 0) g = 0; else if (g > 31) g = 31;
   if (b < 0) b = 0; else if (b > 31) b = 31;
-  return troca((uint16_t)((r << 11) | (g << 6) | (g >> 4 << 5) | b));
+  return swap16((uint16_t)((r << 11) | (g << 6) | (g >> 4 << 5) | b));
 }
 
-void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
-  const int m = modo();
-  largo = (m == T2 || m == G5 || m == G6);
-  const uint16_t fundo = corFundo();
-  const int largura = largo ? 512 : 256;
+void VDP::drawLine(int l, uint16_t* out, bool& wide) {
+  const int m = mode();
+  wide = (m == T2 || m == G5 || m == G6);
+  const uint16_t bg0 = backdropColor();
+  const int width = wide ? 512 : 256;
 
-  if (!(regs_[1] & 0x40)) {   // tela desligada (BL = 0)
-    for (int i = 0; i < largura; i++) out[i] = fundo;
+  if (!(regs_[1] & 0x40)) {   // screen off (BL = 0)
+    for (int i = 0; i < width; i++) out[i] = bg0;
     return;
   }
 
@@ -332,55 +332,55 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
 
   const uint8_t* vr = vram_;
   const uint32_t vm = vramMask_;
-  const uint16_t* pal = rgbPaleta_;
-  auto cor = [&](int c) -> uint16_t { return c ? pal[c] : fundo; };
-  const bool tp = regs_[8] & 0x20;   // TP: cor 0 é da paleta (não transparente)
-  auto corB = [&](int c) -> uint16_t { return (c || tp) ? pal[c] : fundo; };
+  const uint16_t* pal = rgbPalette_;
+  auto color = [&](int c) -> uint16_t { return c ? pal[c] : bg0; };
+  const bool tp = regs_[8] & 0x20;   // TP: color 0 comes from the palette (not transparent)
+  auto colorB = [&](int c) -> uint16_t { return (c || tp) ? pal[c] : bg0; };
   const int row = (l + regs_[23]) & 0xFF;
 
   switch (m) {
     case T1: {
-      const uint32_t nome = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 40;
+      const uint32_t nameAddr = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 40;
       const uint32_t pg = (regs_[4] & 0x3F) << 11;
-      const uint16_t fg = cor(regs_[7] >> 4), bg = cor(regs_[7] & 0x0F);
+      const uint16_t fg = color(regs_[7] >> 4), bg = color(regs_[7] & 0x0F);
       int x = 0;
-      for (; x < 8; x++) out[x] = fundo;
+      for (; x < 8; x++) out[x] = bg0;
       for (int c = 0; c < 40; c++) {
-        const uint8_t p = vr[(pg + vr[(nome + c) & vm] * 8 + (row & 7)) & vm];
+        const uint8_t p = vr[(pg + vr[(nameAddr + c) & vm] * 8 + (row & 7)) & vm];
         for (int b = 0; b < 6; b++) out[x++] = (p & (0x80 >> b)) ? fg : bg;
       }
-      for (; x < 256; x++) out[x] = fundo;
-      return;   // TEXT não tem sprites
+      for (; x < 256; x++) out[x] = bg0;
+      return;   // TEXT has no sprites
     }
     case T2: {
-      const uint32_t nome = ((regs_[2] & 0x7C) << 10) + (row >> 3) * 80;
+      const uint32_t nameAddr = ((regs_[2] & 0x7C) << 10) + (row >> 3) * 80;
       const uint32_t pg = (regs_[4] & 0x3F) << 11;
-      const uint32_t corBase = ((regs_[10] & 7) << 14) | ((regs_[3] & 0xF8) << 6);
-      const uint16_t fg = cor(regs_[7] >> 4), bg = cor(regs_[7] & 0x0F);
-      const uint16_t fgP = cor(regs_[12] >> 4), bgP = cor(regs_[12] & 0x0F);
+      const uint32_t colorBase = ((regs_[10] & 7) << 14) | ((regs_[3] & 0xF8) << 6);
+      const uint16_t fg = color(regs_[7] >> 4), bg = color(regs_[7] & 0x0F);
+      const uint16_t fgP = color(regs_[12] >> 4), bgP = color(regs_[12] & 0x0F);
       int x = 0;
-      for (; x < 16; x++) out[x] = fundo;
+      for (; x < 16; x++) out[x] = bg0;
       for (int c = 0; c < 80; c++) {
-        const uint32_t ia = (nome + c) & vm;
+        const uint32_t ia = (nameAddr + c) & vm;
         const uint8_t p = vr[(pg + vr[ia] * 8 + (row & 7)) & vm];
-        bool pisca = false;
-        if (piscarAceso_) {
+        bool blink = false;
+        if (blinkOn_) {
           const uint32_t idx = (row >> 3) * 80 + c;
-          pisca = vr[(corBase + (idx >> 3)) & vm] & (0x80 >> (idx & 7));
+          blink = vr[(colorBase + (idx >> 3)) & vm] & (0x80 >> (idx & 7));
         }
-        const uint16_t f = pisca ? fgP : fg, g = pisca ? bgP : bg;
+        const uint16_t f = blink ? fgP : fg, g = blink ? bgP : bg;
         for (int b = 0; b < 6; b++) out[x++] = (p & (0x80 >> b)) ? f : g;
       }
-      for (; x < 512; x++) out[x] = fundo;
+      for (; x < 512; x++) out[x] = bg0;
       return;
     }
     case MC: {
-      const uint32_t nome = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 32;
+      const uint32_t nameAddr = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 32;
       const uint32_t pg = (regs_[4] & 0x3F) << 11;
       for (int c = 0; c < 32; c++) {
-        const uint8_t ch = vr[(nome + c) & vm];
+        const uint8_t ch = vr[(nameAddr + c) & vm];
         const uint8_t p = vr[(pg + ch * 8 + ((row >> 3) & 3) * 2 + ((row >> 2) & 1)) & vm];
-        const uint16_t a = cor(p >> 4), b = cor(p & 0x0F);
+        const uint16_t a = color(p >> 4), b = color(p & 0x0F);
         uint16_t* o = out + c * 8;
         o[0] = o[1] = o[2] = o[3] = a;
         o[4] = o[5] = o[6] = o[7] = b;
@@ -388,14 +388,14 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
       break;
     }
     case G1: {
-      const uint32_t nome = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 32;
+      const uint32_t nameAddr = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 32;
       const uint32_t pg = (regs_[4] & 0x3F) << 11;
       const uint32_t ct = ((regs_[10] & 7) << 14) | (regs_[3] << 6);
       for (int c = 0; c < 32; c++) {
-        const uint8_t ch = vr[(nome + c) & vm];
+        const uint8_t ch = vr[(nameAddr + c) & vm];
         const uint8_t p = vr[(pg + ch * 8 + (row & 7)) & vm];
         const uint8_t k = vr[(ct + (ch >> 3)) & vm];
-        const uint16_t f = cor(k >> 4), g = cor(k & 0x0F);
+        const uint16_t f = color(k >> 4), g = color(k & 0x0F);
         uint16_t* o = out + c * 8;
         for (int b = 0; b < 8; b++) o[b] = (p & (0x80 >> b)) ? f : g;
       }
@@ -403,18 +403,18 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
     }
     case G2:
     case G3: {
-      const uint32_t nome = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 32;
+      const uint32_t nameAddr = ((regs_[2] & 0x7F) << 10) + (row >> 3) * 32;
       const uint32_t pgBase = (regs_[4] & 0x3C) << 11;
       const uint32_t pgMask = ((regs_[4] & 3) << 11) | 0x7FF;
       const uint32_t ctBase = ((regs_[10] & 7) << 14) | ((regs_[3] & 0x80) << 6);
       const uint32_t ctMask = ((regs_[3] & 0x7F) << 6) | 0x3F;
       const uint32_t terco = (row >> 6) << 11;
       for (int c = 0; c < 32; c++) {
-        const uint8_t ch = vr[(nome + c) & vm];
+        const uint8_t ch = vr[(nameAddr + c) & vm];
         const uint32_t idx = terco | (ch << 3) | (row & 7);
         const uint8_t p = vr[(pgBase | (idx & pgMask)) & vm];
         const uint8_t k = vr[(ctBase | (idx & ctMask)) & vm];
-        const uint16_t f = cor(k >> 4), g = cor(k & 0x0F);
+        const uint16_t f = color(k >> 4), g = color(k & 0x0F);
         uint16_t* o = out + c * 8;
         for (int b = 0; b < 8; b++) o[b] = (p & (0x80 >> b)) ? f : g;
       }
@@ -424,14 +424,14 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
       const uint8_t* s = vr + ((((regs_[2] & 0x60) << 10) + row * 128) & vm);
       for (int i = 0; i < 128; i++) {
         const uint8_t b = s[i];
-        out[i * 2] = corB(b >> 4);
-        out[i * 2 + 1] = corB(b & 0x0F);
+        out[i * 2] = colorB(b >> 4);
+        out[i * 2 + 1] = colorB(b & 0x0F);
       }
       break;
     }
     case G5: {
       const uint8_t* s = vr + ((((regs_[2] & 0x60) << 10) + row * 128) & vm);
-      const uint16_t f5 = rgbPaleta_[regs_[7] & 3];
+      const uint16_t f5 = rgbPalette_[regs_[7] & 3];
       for (int i = 0; i < 128; i++) {
         const uint8_t b = s[i];
         for (int k = 0; k < 4; k++) {
@@ -447,10 +447,10 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
       const uint8_t* b1 = vr + 0x10000 + base;
       for (int i = 0; i < 128; i++) {
         const uint8_t a = b0[i], b = b1[i];
-        out[i * 4] = corB(a >> 4);
-        out[i * 4 + 1] = corB(a & 0x0F);
-        out[i * 4 + 2] = corB(b >> 4);
-        out[i * 4 + 3] = corB(b & 0x0F);
+        out[i * 4] = colorB(a >> 4);
+        out[i * 4 + 1] = colorB(a & 0x0F);
+        out[i * 4 + 2] = colorB(b >> 4);
+        out[i * 4 + 3] = colorB(b & 0x0F);
       }
       break;
     }
@@ -458,9 +458,9 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
       const uint32_t base = (((regs_[2] & 0x20) << 10) + row * 128) & 0xFFFF;
       const uint8_t* b0 = vr + base;
       const uint8_t* b1 = vr + 0x10000 + base;
-      const bool yjkOn = versao_ == VersaoVDP::V9958 && (regs_[25] & 0x08);
+      const bool yjkOn = version_ == VdpVersion::V9958 && (regs_[25] & 0x08);
       if (!yjkOn) {
-        const uint16_t* g7 = tabelas->g7;
+        const uint16_t* g7 = tables->g7;
         for (int i = 0; i < 128; i++) {
           out[i * 2] = g7[b0[i]];
           out[i * 2 + 1] = g7[b1[i]];
@@ -474,7 +474,7 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
           if (k & 0x20) k -= 64;
           if (j & 0x20) j -= 64;
           for (int n = 0; n < 4; n++) {
-            if (yae && (p[n] & 0x08)) out[i * 4 + n] = corB(p[n] >> 4);
+            if (yae && (p[n] & 0x08)) out[i * 4 + n] = colorB(p[n] >> 4);
             else out[i * 4 + n] = yjk(p[n] >> 3, j, k);
           }
         }
@@ -483,46 +483,46 @@ void VDP::desenharLinha(int l, uint16_t* out, bool& largo) {
     }
   }
 
-  // Sprites por cima do fundo
-  if (!sprLinha_) return;
+  // Sprites over the background
+  if (!sprLine_) return;
   if (m == G7) {
     for (int x = 0; x < 256; x++)
-      if (sprCor_[x]) out[x] = tabelas->spriteG7[(sprCor_[x] - 1) & 0x0F];
+      if (sprColor_[x]) out[x] = tables->spriteG7[(sprColor_[x] - 1) & 0x0F];
   } else if (m == G5) {
     for (int x = 0; x < 256; x++) {
-      if (!sprCor_[x]) continue;
-      const int c = sprCor_[x] - 1;
+      if (!sprColor_[x]) continue;
+      const int c = sprColor_[x] - 1;
       out[x * 2] = pal[(c >> 2) & 3];
       out[x * 2 + 1] = pal[c & 3];
     }
   } else if (m == G6) {
     for (int x = 0; x < 256; x++)
-      if (sprCor_[x]) out[x * 2] = out[x * 2 + 1] = pal[(sprCor_[x] - 1) & 0x0F];
+      if (sprColor_[x]) out[x * 2] = out[x * 2 + 1] = pal[(sprColor_[x] - 1) & 0x0F];
   } else {
     for (int x = 0; x < 256; x++)
-      if (sprCor_[x]) out[x] = pal[(sprCor_[x] - 1) & 0x0F];
+      if (sprColor_[x]) out[x] = pal[(sprColor_[x] - 1) & 0x0F];
   }
 }
 
 // ---------------------------------------------------------------- sprites
 void VDP::sprites(int l) {
-  sprLinha_ = false;
-  const int m = modo();
+  sprLine_ = false;
+  const int m = mode();
   if (m == T1 || m == T2) return;
-  if (versao_ != VersaoVDP::TMS9918 && (regs_[8] & 0x02)) return;   // SPD: sprites desligados
-  if (m <= G2) spritesModo1(l);
-  else spritesModo2(l);
+  if (version_ != VdpVersion::TMS9918 && (regs_[8] & 0x02)) return;   // SPD: sprites disabled
+  if (m <= G2) spritesMode1(l);
+  else spritesMode2(l);
 }
 
-void VDP::spritesModo1(int l) {
-  const uint32_t sat = versao_ == VersaoVDP::TMS9918 ? ((regs_[5] & 0x7F) << 7)
+void VDP::spritesMode1(int l) {
+  const uint32_t sat = version_ == VdpVersion::TMS9918 ? ((regs_[5] & 0x7F) << 7)
                                                      : ((((uint32_t)regs_[11] & 3) << 15) | ((regs_[5] & 0x7F) << 7));
   const uint32_t spg = (regs_[6] & 0x3F) << 11;
-  const int tam = (regs_[1] & 0x02) ? 16 : 8;
+  const int size = (regs_[1] & 0x02) ? 16 : 8;
   const int mag = (regs_[1] & 0x01) ? 1 : 0;
-  const int alt = tam << mag;
-  const int linhaS = (l + (versao_ == VersaoVDP::TMS9918 ? 0 : regs_[23])) & 0xFF;
-  int visiveis = 0;
+  const int alt = size << mag;
+  const int spriteLine = (l + (version_ == VdpVersion::TMS9918 ? 0 : regs_[23])) & 0xFF;
+  int visible = 0;
   bool usado[256];
   bool limpo = false;
 
@@ -530,106 +530,106 @@ void VDP::spritesModo1(int l) {
     const uint8_t* a = vram_ + ((sat + n * 4) & vramMask_);
     const int y = a[0];
     if (y == 208) break;
-    const int dy = (linhaS - y - 1) & 0xFF;
+    const int dy = (spriteLine - y - 1) & 0xFF;
     if (dy >= alt) continue;
-    if (++visiveis > 4) {
+    if (++visible > 4) {
       if (!(status_[0] & 0x40)) status_[0] = (status_[0] & 0xE0) | 0x40 | n;
       break;
     }
     if (!limpo) {
-      memset(sprCor_, 0, sizeof(sprCor_));
+      memset(sprColor_, 0, sizeof(sprColor_));
       memset(usado, 0, sizeof(usado));
       limpo = true;
     }
     int x = a[1];
-    const uint8_t cor = a[3];
-    if (cor & 0x80) x -= 32;
-    const int pat = tam == 16 ? (a[2] & 0xFC) : a[2];
+    const uint8_t color = a[3];
+    if (color & 0x80) x -= 32;
+    const int pat = size == 16 ? (a[2] & 0xFC) : a[2];
     const int r = dy >> mag;
     uint16_t bits = vram_[(spg + pat * 8 + r) & vramMask_] << 8;
-    if (tam == 16) bits |= vram_[(spg + pat * 8 + r + 16) & vramMask_];
-    const int largura = tam << mag;
-    for (int i = 0; i < largura; i++) {
+    if (size == 16) bits |= vram_[(spg + pat * 8 + r + 16) & vramMask_];
+    const int width = size << mag;
+    for (int i = 0; i < width; i++) {
       const int px = x + i;
       if (px < 0 || px > 255) continue;
       if (!(bits & (0x8000 >> (i >> mag)))) continue;
       if (usado[px]) {
-        status_[0] |= 0x20;   // colisão
+        status_[0] |= 0x20;   // collision
         continue;
       }
       usado[px] = true;
-      if (cor & 0x0F) {
-        sprCor_[px] = (cor & 0x0F) + 1;
-        sprLinha_ = true;
+      if (color & 0x0F) {
+        sprColor_[px] = (color & 0x0F) + 1;
+        sprLine_ = true;
       }
     }
   }
-  if (!(status_[0] & 0x40)) status_[0] = (status_[0] & 0xE0) | (visiveis > 4 ? 4 : 31);
+  if (!(status_[0] & 0x40)) status_[0] = (status_[0] & 0xE0) | (visible > 4 ? 4 : 31);
 }
 
-void VDP::spritesModo2(int l) {
+void VDP::spritesMode2(int l) {
   const uint32_t sat = (((uint32_t)regs_[11] & 3) << 15) | ((regs_[5] & 0xFC) << 7);
   const uint32_t sct = sat - 512;
   const uint32_t spg = (regs_[6] & 0x3F) << 11;
-  const int tam = (regs_[1] & 0x02) ? 16 : 8;
+  const int size = (regs_[1] & 0x02) ? 16 : 8;
   const int mag = (regs_[1] & 0x01) ? 1 : 0;
-  const int alt = tam << mag;
-  const int linhaS = (l + regs_[23]) & 0xFF;
+  const int alt = size << mag;
+  const int spriteLine = (l + regs_[23]) & 0xFF;
   const bool tp = regs_[8] & 0x20;
-  int visiveis = 0;
-  uint8_t dono[256];   // 0 = livre, 1 = sprite comum, 2 = CC
+  int visible = 0;
+  uint8_t owner[256];   // 0 = free, 1 = normal sprite, 2 = CC
   bool limpo = false;
 
   for (int n = 0; n < 32; n++) {
     const uint8_t* a = vram_ + ((sat + n * 4) & vramMask_);
     const int y = a[0];
     if (y == 216) break;
-    const int dy = (linhaS - y - 1) & 0xFF;
+    const int dy = (spriteLine - y - 1) & 0xFF;
     if (dy >= alt) continue;
-    if (++visiveis > 8) {
+    if (++visible > 8) {
       if (!(status_[0] & 0x40)) status_[0] = (status_[0] & 0xE0) | 0x40 | n;
       break;
     }
     if (!limpo) {
-      memset(sprCor_, 0, sizeof(sprCor_));
-      memset(dono, 0, sizeof(dono));
+      memset(sprColor_, 0, sizeof(sprColor_));
+      memset(owner, 0, sizeof(owner));
       limpo = true;
     }
     const int r = dy >> mag;
-    const uint8_t cor = vram_[(sct + n * 16 + r) & vramMask_];
-    const bool cc = cor & 0x40, ic = cor & 0x20;
+    const uint8_t color = vram_[(sct + n * 16 + r) & vramMask_];
+    const bool cc = color & 0x40, ic = color & 0x20;
     int x = a[1];
-    if (cor & 0x80) x -= 32;
-    const int pat = tam == 16 ? (a[2] & 0xFC) : a[2];
+    if (color & 0x80) x -= 32;
+    const int pat = size == 16 ? (a[2] & 0xFC) : a[2];
     uint16_t bits = vram_[(spg + pat * 8 + r) & vramMask_] << 8;
-    if (tam == 16) bits |= vram_[(spg + pat * 8 + r + 16) & vramMask_];
-    const int c = cor & 0x0F;
-    const int largura = tam << mag;
-    for (int i = 0; i < largura; i++) {
+    if (size == 16) bits |= vram_[(spg + pat * 8 + r + 16) & vramMask_];
+    const int c = color & 0x0F;
+    const int width = size << mag;
+    for (int i = 0; i < width; i++) {
       const int px = x + i;
       if (px < 0 || px > 255) continue;
       if (!(bits & (0x8000 >> (i >> mag)))) continue;
       if (cc) {
-        // CC: junta (OR) a cor com a do sprite de número menor na mesma linha
-        if (dono[px]) {
-          const int atual = sprCor_[px] ? sprCor_[px] - 1 : 0;
-          sprCor_[px] = (atual | c) + 1;
-          sprLinha_ = true;
+        // CC: ORs the color with the lower numbered sprite on the same line
+        if (owner[px]) {
+          const int cur = sprColor_[px] ? sprColor_[px] - 1 : 0;
+          sprColor_[px] = (cur | c) + 1;
+          sprLine_ = true;
         }
         continue;
       }
-      if (dono[px]) {
+      if (owner[px]) {
         if (!ic) status_[0] |= 0x20;
         continue;
       }
-      dono[px] = 1;
+      owner[px] = 1;
       if (c || tp) {
-        sprCor_[px] = c + 1;
-        sprLinha_ = true;
+        sprColor_[px] = c + 1;
+        sprLine_ = true;
       }
     }
   }
-  if (!(status_[0] & 0x40)) status_[0] = (status_[0] & 0xE0) | (visiveis > 8 ? 8 : 31);
+  if (!(status_[0] & 0x40)) status_[0] = (status_[0] & 0xE0) | (visible > 8 ? 8 : 31);
 }
 
 }  // namespace msx

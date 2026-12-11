@@ -1,6 +1,6 @@
-# ESP32-S3 N16R8 (16 MB): só o programa. Não há partição de arquivos (FAT/SPIFFS) na flash
-# interna: BIOS, ROMs, discos, preferências e calibração do touch ficam no cartão SD, na
-# pasta /openmsx. A NVS fica só para o próprio sistema (Wi-Fi/PHY do ESP-IDF).
+# ESP32-S3 N16R8 (16 MB): the program only. There is no file partition (FAT/SPIFFS) in the
+# internal flash: BIOS, ROMs, disks, settings and touch calibration are on the SD card, in the
+# /openmsx folder. NVS is only for the system itself (ESP-IDF Wi-Fi/PHY).
 # Name,    Type, SubType,  Offset,   Size
 nvs,       data, nvs,      0x9000,   0x5000
 factory,   app,  factory,  0x10000,  0x600000

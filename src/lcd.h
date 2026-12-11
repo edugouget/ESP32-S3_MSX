@@ -1,32 +1,32 @@
 #pragma once
 /*
-  lcd.h - LCD 3.5" ILI9486 (480x320) + touch XPT2046, pelo TFT_eSPI.
-  Adaptado do hardware.cpp do ESP32-S3_Writerdeck_LCD.
+  lcd.h - 3.5" ILI9486 LCD (480x320) + XPT2046 touch, through TFT_eSPI.
+  Adapted from hardware.cpp of the ESP32-S3_Writerdeck_LCD.
 
-  O LCD, o touch e o cartão SD dividem o mesmo SPI: TODO acesso a eles passa pela TravaLcd
-  (mutex recursivo), em qualquer tarefa.
+  The LCD, the touch and the SD card share the same SPI bus: EVERY access to them goes through
+  LcdLock (a recursive mutex), in any task.
 */
 #include <Arduino.h>
 
 class TFT_eSPI;
 class SPIClass;
 
-struct TravaLcd {
-  TravaLcd();
-  ~TravaLcd();
+struct LcdLock {
+  LcdLock();
+  ~LcdLock();
 };
 
-void lcdIniciar();                 // LCD em paisagem (sem o touch)
-// Calibração do touch (arquivo /openmsx/toque.cal no SD). Chamar depois de preparar o SD.
-// Tela tocada ao ligar = recalibrar.
-void lcdPrepararToque();
+void lcdBegin();                   // LCD in landscape (without the touch)
+// Touch calibration (file /openmsx/touch.cal on the SD card). Call after preparing the card.
+// Screen touched at power-on = calibrate again.
+void lcdSetupTouch();
 TFT_eSPI& lcdTft();
-SPIClass& spiLcd();                // SPI do LCD (já iniciado), dividido com touch e SD
+SPIClass& lcdSpi();                // the LCD SPI (already started), shared with the touch and the SD
 
-// Envia um retângulo de pixels (RGB565 com os bytes trocados). stride = pixels por linha.
-void lcdEnviar(int x, int y, int w, int h, const uint16_t* pixels, int stride);
-void lcdPreencher(int x, int y, int w, int h, uint16_t cor565);
+// Sends a rectangle of pixels (RGB565 with swapped bytes). stride = pixels per line.
+void lcdPush(int x, int y, int w, int h, const uint16_t* pixels, int stride);
+void lcdFill(int x, int y, int w, int h, uint16_t color565);
 
-// Lê o touch: true se a tela está sendo tocada (x, y em coordenadas do LCD)
-bool lcdToque(int& x, int& y);
-void lcdCalibrarToque();
+// Reads the touch: true while the screen is touched (x, y in LCD coordinates)
+bool lcdTouch(int& x, int& y);
+void lcdCalibrateTouch();

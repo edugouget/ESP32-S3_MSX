@@ -4,13 +4,13 @@
 
 volatile uint8_t g_debugMask = DEBUG_DEFAULT_MASK;
 
-// Várias tasks escrevem na Serial: o mutex evita linhas misturadas.
+// Several tasks write to the Serial: the mutex keeps lines from mixing.
 static SemaphoreHandle_t s_lock = nullptr;
 
 void debugBegin() {
   if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
 }
-// Recursivo: quem segura o lock (ex.: transferência de arquivo) ainda pode imprimir.
+// Recursive: whoever holds the lock can still print.
 void debugLock() {
   if (!s_lock) debugBegin();
   xSemaphoreTakeRecursive(s_lock, portMAX_DELAY);

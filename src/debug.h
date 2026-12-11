@@ -2,12 +2,11 @@
 #include <Arduino.h>
 
 // ---------------------------------------------------------------------------
-// Depuração pela Serial (UART0, porta "COM", 115200).
+// Debug output on the Serial port (UART0, "COM" port, 115200).
 //
-// Cada linha sai como:  [   12345 ms][USB ] mensagem
-// Categorias podem ser ligadas/desligadas em tempo de execução pelos
-// comandos da Serial (digite 'h' no monitor) ou mudando os padrões abaixo.
-// Para desligar tudo na compilação: -DDEBUG_ENABLED=0 no platformio.ini.
+// Each line looks like:  [   12345 ms][USB ] message
+// Categories are turned on or off by changing the default mask below.
+// To remove everything at compile time: -DDEBUG_ENABLED=0 in platformio.ini.
 // ---------------------------------------------------------------------------
 
 #ifndef DEBUG_ENABLED
@@ -15,33 +14,31 @@
 #endif
 
 enum DebugCat : uint8_t {
-  DBG_SYS = 1 << 0,   // boot, memória, tasks
-  DBG_USB = 1 << 1,   // enumeração, interfaces, erros USB
-  DBG_DESC = 1 << 2,  // dump dos descritores HID (report descriptor)
-  DBG_RAW = 1 << 3,   // relatório HID cru (hex) a cada pacote
-  DBG_KEY = 1 << 4,   // eventos de tecla decodificados
-  DBG_BTN = 1 << 5,   // botões físicos
-  DBG_UI = 1 << 6,    // displays / I2C / tempo de desenho
+  DBG_SYS = 1 << 0,   // boot, memory, tasks
+  DBG_USB = 1 << 1,   // enumeration, interfaces, USB errors
+  DBG_DESC = 1 << 2,  // dump of the HID report descriptors
+  DBG_RAW = 1 << 3,   // raw HID report (hex) of every packet; also IDE and FDC sectors
+  DBG_KEY = 1 << 4,   // decoded key events
+  DBG_BTN = 1 << 5,   // physical buttons
+  DBG_UI = 1 << 6,    // LCD, screen scale and menu
 };
 
-// RAW (cada relatório USB em hex) fica DESLIGADO por padrão: com mouse são ~100 linhas/s,
-// mais do que a serial de 115200 aguenta, e a impressão trava a task do USB (o mouse e o
-// teclado da ponte BLE ficam lentos). Ligue com !r só para depurar.
-// Emulador MSX: sem DBG_KEY/DBG_DESC por padrão (cada tecla na Serial atrasaria a task do USB)
+// RAW is OFF by default: it can print hundreds of lines per second, more than a 115200 Serial
+// can take, and printing would stall the USB task. DBG_KEY and DBG_DESC are off as well (each
+// key on the Serial would delay the USB task).
 constexpr uint8_t DEBUG_DEFAULT_MASK = DBG_SYS | DBG_USB | DBG_UI;
 
 extern volatile uint8_t g_debugMask;
 
-// Cria o mutex da Serial. Chamar no início do setup(), antes de criar tasks.
+// Creates the Serial mutex. Call it at the start of setup(), before creating tasks.
 void debugBegin();
-// Segura a Serial só para quem chamou (outras tasks esperam para imprimir).
-// Usado na transferência de arquivos, para log nenhum se misturar aos dados.
+// Holds the Serial for the caller only (other tasks wait to print).
 void debugLock();
 void debugUnlock();
 
 const char *debugCatName(uint8_t cat);
 void debugPrintf(uint8_t cat, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-// Linha crua (sem prefixo), protegida pelo mesmo mutex. Usada pelo @ST.
+// Raw line (no prefix), protected by the same mutex.
 void debugRawLine(const char *line);
 void debugHexDump(uint8_t cat, const char *label, const uint8_t *data, size_t len);
 

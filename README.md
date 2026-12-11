@@ -1,172 +1,255 @@
-# Emulador MSX para ESP32-S3
+# MSX emulator for the ESP32-S3
 
-Emulador de MSX1, MSX2 e MSX2+ para o **ESP32-S3 N16R8**, com **LCD SPI de 3,5" com touch**,
-**teclado USB** na porta host e **cartão microSD**. O hardware e os módulos de LCD, touch,
-teclado e SD são os mesmos do projeto `ESP32-S3_Writerdeck_LCD`. A arquitetura do emulador
-segue a do [openMSX](https://github.com/openmsx/openmsx), simplificada para caber e rodar
-em tempo real no microcontrolador.
+An MSX1, MSX2 and MSX2+ emulator for the **ESP32-S3 N16R8**, with a **3.5" SPI LCD with touch**,
+a **USB keyboard** on the host port and a **microSD card**. The hardware and the LCD, touch,
+keyboard and SD modules are the same as in the `ESP32-S3_Writerdeck_LCD` project. The emulator
+follows the architecture of [openMSX](https://github.com/openmsx/openmsx), simplified to fit
+and run in real time on the microcontroller.
 
-![Adaptação ao LCD](docs/adaptacao_lcd.png)
+The user interface is in **English** or **Portuguese**: switch it in the menu (**Language**).
 
-*Telas geradas pelo próprio código do emulador (teste no PC, `tools/teste_host`): logo do
-C-BIOS em SCREEN 5 ampliado 1,5x, SCREEN 0 com 80 colunas, SCREEN 7 (512x212) e o modo
-"nítido" 1:1.*
+![LCD adaptation](docs/lcd_adaptation.png)
+
+*Screens made by the emulator's own code (PC test, `tools/host_test`): the C-BIOS logo in
+SCREEN 5 scaled 1.5x, SCREEN 0 with 80 columns, SCREEN 7 (512x212) and the 1:1 "sharp" mode.*
 
 ## Hardware
 
-| Parte | Ligação |
+| Part | Connection |
 |---|---|
-| ESP32-S3 N16R8 | 16 MB de flash QIO, 8 MB de PSRAM octal |
-| LCD 3,5" Waveshare RPi LCD (A), ILI9486 480x320 | MISO 13, MOSI 11, SCLK 12, CS 10, DC 9, RST 8 |
-| Touch XPT2046 | mesmo SPI, CS 14 |
-| Leitor microSD | mesmo SPI, CS 6 (4 MHz) |
-| Teclado USB | porta USB nativa (GPIO 19/20) em modo host |
-| Som (opcional) | I2S para MAX98357A/PCM5102 (pinos em `src/config.h`, desligado por padrão) |
-| Serial de depuração | UART0 (porta "COM"), 115200 |
+| ESP32-S3 N16R8 | 16 MB QIO flash, 8 MB octal PSRAM |
+| 3.5" Waveshare RPi LCD (A), ILI9486 480x320 | MISO 13, MOSI 11, SCLK 12, CS 10, DC 9, RST 8 |
+| XPT2046 touch | same SPI, CS 14 |
+| microSD reader | same SPI, CS 6 (4 MHz) |
+| USB keyboard | native USB port (GPIO 19/20) in host mode |
+| Sound (optional) | I2S to a MAX98357A/PCM5102 (pins in `src/config.h`, off by default) |
+| Debug serial | UART0 (the "COM" port), 115200 |
 
-## O que é emulado
+## What is emulated
 
-Os módulos estão em `src/msx/`. Os nomes do openMSX equivalentes estão entre parênteses.
+The modules are in `src/msx/`. The equivalent openMSX names are in parentheses.
 
-| Parte | Arquivo | Observações |
+| Part | File | Notes |
 |---|---|---|
-| CPU Z80 (`CPUCore`) | `Z80.cpp` | Todas as instruções, incluindo as não documentadas (IXh/IXl, SLL, DDCB com cópia, flags X/Y). Conta os ciclos com a espera M1 do MSX. |
-| VDP (`VDP`, `SpriteChecker`) | `VDP.cpp` | TMS9918 (MSX1), V9938 (MSX2) e V9958 (MSX2+, YJK das SCREEN 10/11/12). Todos os modos, TEXT2 com piscar, sprites modo 1 e 2 (CC/IC, colisão, 5º/9º sprite), interrupção de linha, paleta. |
-| Comandos do VDP (`VDPCmdEngine`) | `VDPCmd.cpp` | HMMC, YMMM, HMMM, HMMV, LMMC, LMCM, LMMM, LMMV, LINE, SRCH, PSET, POINT com as operações lógicas. Os comandos terminam na hora, sem o tempo real do VDP. |
-| Slots (`MSXCPUInterface`) | `MSXMotherBoard.cpp` | Slots primários e expandidos, troca de página em blocos de 8 KB por ponteiro direto. |
-| RAM (`MSXMemoryMapper`) | `Dispositivos.cpp` | 256 KB com memory mapper (64 KB no MSX1), na PSRAM. |
-| Cartuchos (`RomFactory`) | `Dispositivos.cpp` | Plana, Konami, Konami SCC, ASCII 8K, ASCII 16K e genérico 8K. O tipo é detectado pela mesma heurística do openMSX. |
-| SCC (`SCC`) | `Som.cpp` | 5 canais de onda. |
-| PSG (`AY8910`) | `Som.cpp` | 3 canais, ruído e envelope. Também lê o joystick. |
-| PPI / teclado (`MSXPPI`) | `MSXMotherBoard.cpp` | Matriz 11x8, LED do CAPS e clique das teclas. |
-| RTC (`RP5C01`) | `MSXMotherBoard.cpp` | Registradores e RAM do relógio. O relógio não avança. |
-| Disco (`WD2793`, `PhilipsFDC`, `NationalFDC`) | `Dispositivos.cpp` | Imagens `.DSK` de 360/720 KB no cartão SD, drives A: e B:. Leitura, gravação e formatação. |
+| Z80 CPU (`CPUCore`) | `Z80.cpp` | All instructions, including the undocumented ones (IXh/IXl, SLL, DDCB with copy, X/Y flags). Counts cycles with the MSX M1 wait state. |
+| VDP (`VDP`, `SpriteChecker`) | `VDP.cpp` | TMS9918 (MSX1), V9938 (MSX2) and V9958 (MSX2+, YJK of SCREEN 10/11/12). All modes, TEXT2 with blink, sprite modes 1 and 2 (CC/IC, collision, 5th/9th sprite), line interrupt, palette. |
+| VDP commands (`VDPCmdEngine`) | `VDPCmd.cpp` | HMMC, YMMM, HMMM, HMMV, LMMC, LMCM, LMMM, LMMV, LINE, SRCH, PSET, POINT with the logical operations. Commands finish at once, without the real VDP timing. |
+| Slots (`MSXCPUInterface`) | `MSXMotherBoard.cpp` | Primary and expanded slots, page switching in 8 KB blocks through direct pointers. |
+| RAM (`MSXMemoryMapper`) | `Devices.cpp` | 256 KB with memory mapper (64 KB on the MSX1), in PSRAM. |
+| Cartridges (`RomFactory`) | `Devices.cpp` | Plain, Konami, Konami SCC, ASCII 8K, ASCII 16K, generic 8K and MSX-DOS2 (`RomMSXDOS2`). The type is detected with the same heuristic as openMSX; MSX-DOS2 by the file name ("DOS2" or `[MSXDOS2]`). |
+| SCC (`SCC`) | `Sound.cpp` | 5 wave channels. |
+| PSG (`AY8910`) | `Sound.cpp` | 3 channels, noise and envelope. It also reads the joystick. |
+| PPI / keyboard (`MSXPPI`) | `MSXMotherBoard.cpp` | 11x8 matrix, CAPS LED and key click. |
+| RTC (`RP5C01`) | `MSXMotherBoard.cpp` | Clock registers and RAM. The clock does not advance. |
+| Disk (`WD2793`, `PhilipsFDC`, `NationalFDC`) | `Devices.cpp` | 360/720 KB `.DSK` images on the SD card, drives A: and B:. Read, write and format. |
+| Panasonic disk (`TC8566AF`, `TurboRFDC`) | `Devices.cpp` | The uPD765 compatible controller of the FS-A1WX/WSX (and turboR), with the ROM in 16 KB banks. Same `.DSK` images, read by sector (no raw track or timing emulation). |
+| Sunrise IDE interface (`SunriseIDE`, `IDEHD`) | `Devices.cpp` | Flash ROM of up to 512 KB in 16 KB banks, IDE registers at 7C00–7EFF and an ATA hard disk (IDENTIFY, LBA sector read/write, software reset) in an image on the card. Without an image, it answers like a missing drive. |
 
-### Máquinas
+### Machines
 
-Escolha a máquina no menu. Os arquivos ficam em `/openmsx/bios` no cartão SD.
+Each machine is a text file in **`/openmsx/machines`** on the card, like the openMSX machine
+XML files, only much simpler. The file gives the name, the model (which picks the VDP) and the
+slot of each ROM, the RAM and the disk interface. The **Machine** menu reads the folder again
+every time it opens, so you can create or edit machines without rebuilding or restarting.
 
-| Máquina | Arquivos | FDC |
-|---|---|---|
-| MSX2+ (C-BIOS) | `cbios/cbios_main_msx2+.rom`, `cbios/cbios_logo_msx2+.rom`, `cbios/cbios_sub.rom`, `cbios/cbios_disk.rom` | National |
-| MSX2 (C-BIOS) | `cbios/cbios_main_msx2.rom`, `cbios/cbios_logo_msx2.rom`, `cbios/cbios_sub.rom`, `cbios/cbios_disk.rom` | National |
-| MSX1 (C-BIOS) | `cbios/cbios_main_msx1.rom`, `cbios/cbios_logo_msx1.rom`, `cbios/cbios_disk.rom` | National |
-| MSX2+ (BIOS original) | `msx2p.rom`, `msx2pext.rom`, `disk.rom` (opcional) | Philips |
-| MSX2 (BIOS original) | `msx2.rom`, `msx2ext.rom`, `disk.rom` (opcional) | Philips |
-| MSX1 (BIOS original) | `msx.rom`, `disk.rom` (opcional) | Philips |
+```
+# MSX2 with C-BIOS
+name       = MSX2 (C-BIOS)
+model      = MSX2                                   # MSX1, MSX2 or MSX2+
+rom        = 0   0000 cbios/cbios_main_msx2.rom     # slot, address (hex), file
+rom        = 0   8000 cbios/cbios_logo_msx2.rom  optional
+rom        = 3-0 0000 cbios/cbios_sub.rom
+disk       = 3-1 cbios/cbios_disk.rom national      # national, philips or tc8566af
+ram        = 3-2 256                                # slot, KB (memory mapper)
+cartridge1 = 1
+cartridge2 = 2                                      # "none": no such cartridge
+```
 
-O **C-BIOS** é uma BIOS livre (licença BSD, veja `sd_exemplo/openmsx/bios/cbios/LEIA-ME_cbios_licenca.txt`).
-Ele vem embutido no firmware, que o grava no cartão sozinho (veja "Cartão SD" abaixo). Ele roda cartuchos e dá boot no MSX-DOS 1 pelo disco, mas
-**não tem MSX-BASIC**.
+- **Slot:** `p` (primary, 0 to 3) or `p-s` (secondary). Using `p-s` makes slot `p` expanded.
+- **Files:** relative to `/openmsx/bios`, or full paths starting with `/`.
+- **`optional`** at the end of the line: the machine starts even without that file.
+- **Rules:** one RAM and one disk interface per machine; several ROMs can share the same slot
+  at different addresses. A file with an error shows in the menu as "ERROR in the file", and
+  choosing it shows the line and the reason.
 
-Para ter o BASIC, use a BIOS de um MSX de verdade (é a ROM do seu aparelho; não vem com o
-projeto). Para o MSX2:
+The firmware writes these machines to the folder, only the missing ones (an edited file is
+never replaced; to get the original back, delete it and restart). Without a card, it uses the
+same machines, built into the program:
+
+| File | Machine | ROMs in `/openmsx/bios` | FDC |
+|---|---|---|---|
+| `01_msx2p_cbios.txt` | MSX2+ (C-BIOS) | `cbios/cbios_main_msx2+.rom`, `cbios/cbios_logo_msx2+.rom`, `cbios/cbios_sub.rom`, `cbios/cbios_disk.rom` | National |
+| `02_msx2_cbios.txt` | MSX2 (C-BIOS) | `cbios/cbios_main_msx2.rom`, `cbios/cbios_logo_msx2.rom`, `cbios/cbios_sub.rom`, `cbios/cbios_disk.rom` | National |
+| `03_msx1_cbios.txt` | MSX1 (C-BIOS) | `cbios/cbios_main_msx1.rom`, `cbios/cbios_logo_msx1.rom`, `cbios/cbios_disk.rom` | National |
+| `11_msx2p_original.txt` | MSX2+ (original BIOS) | `msx2p.rom`, `msx2pext.rom`, `disk.rom` (optional) | Philips |
+| `12_msx2_original.txt` | MSX2 (original BIOS) | `msx2.rom`, `msx2ext.rom`, `disk.rom` (optional) | Philips |
+| `13_msx1_original.txt` | MSX1 (original BIOS) | `msx.rom`, `disk.rom` (optional) | Philips |
+
+The machine in use is saved in `/openmsx/emulator.cfg` by its file name.
+
+**C-BIOS** is a free BIOS (BSD-style license, see `sd_example/openmsx/bios/cbios/README_cbios_license.txt`).
+It is built into the firmware, which writes it to the card by itself (see "SD card" below). It
+runs cartridges and boots MSX-DOS 1 from disk, but **has no MSX-BASIC**.
+
+For BASIC, use the BIOS of a real MSX (the ROM of your own machine; it does not come with the
+project). For the MSX2:
 
 - `msx2.rom` (32 KB): BIOS + BASIC
 - `msx2ext.rom` (16 KB): SUB-ROM
 
-O `disk.rom` precisa ser de uma interface **estilo Philips** (registradores do WD2793 em
-0x7FF8), como as do Philips VG-8235 e NMS-8245 e do Sony HB-F700.
+The disk interface type must match the ROM:
 
-## Adaptação da resolução ao LCD de 480x320
+- `philips`: WD2793 with registers at 0x7FF8, as in the Philips VG-8235 and NMS-8245 and the
+  Sony HB-F700 (the default);
+- `national`: WD2793 with registers at 0x7F80 (`cbios_disk.rom` uses this one);
+- `tc8566af`: the Panasonic controller (FS-A1WX, FS-A1WSX and turboR), with registers at
+  0x7FF8–0x7FFB (and the turboR's 0x7FF2–0x7FF5) and the ROM bank switch at 0x7FF0.
 
-O MSX2 desenha até 512x212, e o LCD tem 480x320 (`src/Display.cpp`):
+### Sunrise IDE interface (hard disk)
 
-| Modo do MSX | Na tela "ampliada" (padrão) | Na tela "nítida" |
+Add an `ide` line to the machine file, with the slot and the interface ROM (Nextor for the
+Sunrise IDE, or the original Sunrise firmware), up to 512 KB:
+
+```
+ide        = 3-3 sunrise/nextor.rom      # ROM in /openmsx/bios/sunrise
+```
+
+- Use a free slot. An empty subslot of slot 3 (such as `3-3`) is the simplest.
+- To put it in a cartridge slot, as with the real interface, also write
+  `cartridge2 = none` (or `cartridge1`). The emulator does not allow a cartridge and a part in
+  the same slot.
+- The hard disk image is in `/openmsx/hds`, chosen in the menu under **Hard disk (IDE)**. It is
+  a raw file, like the openMSX hard disk images (`.dsk`, `.hdd`, `.img`...).
+- The menu can also create an empty 32 or 128 MB image. To use it, partition and format it on
+  the MSX with Nextor's FDISK (`CALL FDISK` in BASIC) and restart.
+- Changing or disconnecting the hard disk restarts the MSX.
+
+## Fitting the resolution to the 480x320 LCD
+
+The MSX2 draws up to 512x212, and the LCD is 480x320 (`src/Display.cpp`):
+
+| MSX mode | "Scaled" screen (default) | "Sharp" screen |
 |---|---|---|
-| Linhas de 256 pixels (SCREEN 1-5, 8, 10-12 e MSX1) | 1,5x: 384x318 (212 linhas) ou 384x288 (192 linhas), centralizado | 1:1, centralizado |
-| SCREEN 6 e 7 (512 pixels) | 512 para 480: cada 16 pixels viram 15, e os dois do meio são misturados (nada some) | os 480 pixels do meio |
-| SCREEN 0 com 80 colunas (TEXT2) | o texto ocupa exatamente 480 pixels e vai 1:1 | igual |
-| Vertical | 1,5x: cada 2 linhas viram 3 (212 para 318) | 1:1 |
+| 256 pixel lines (SCREEN 1-5, 8, 10-12 and MSX1) | 1.5x: 384x318 (212 lines) or 384x288 (192 lines), centered | 1:1, centered |
+| SCREEN 6 and 7 (512 pixels) | 512 to 480: every 16 pixels become 15, and the two middle ones are blended (nothing disappears) | same (512 pixels do not fit 1:1) |
+| SCREEN 0 with 80 columns (TEXT2) | the text fills exactly 480 pixels, shrunk to leave a margin (below) | same |
+| Vertical | 1.5x: every 2 lines become 3 (212 to 318) | 1:1 |
 
-Para caber no SPI de 20 MHz:
+In 80 column mode the text would touch both edges of the panel, which usually hides a few
+pixels on each side. So it is shrunk to fit with a margin: 12 pixels on each side by default
+(480 to 456, blending the neighbors where a pixel falls between two). The margin is the
+`margin80` line of `/openmsx/emulator.cfg`, from 0 (1:1, no margin) to 60.
 
-- Só as linhas que mudaram desde o último quadro vão para o LCD, agrupadas em retângulos.
-- A emulação roda sempre a 60 quadros por segundo (50 no modo PAL).
-- Quando o LCD não acompanha, a tela pula quadros. As colisões de sprites continuam sendo
-  calculadas.
-- A Serial mostra a cada 5 s quantos quadros foram emulados e quantos foram para o LCD.
+To fit in the 20 MHz SPI:
 
-Se o seu LCD aceitar, aumente `SPI_FREQUENCY` no `platformio.ini` (27 MHz costuma funcionar
-no RPi LCD (A)). Teste antes de usar.
+- Only the lines that changed since the last frame go to the LCD, grouped in rectangles.
+- The emulation always runs at 60 frames per second (50 in PAL mode).
+- When the LCD cannot keep up, the screen skips frames. Sprite collisions are still computed.
+- Every 5 s the serial log shows how many frames were emulated and how many went to the LCD.
 
-## Teclado
+If your LCD accepts it, raise `SPI_FREQUENCY` in `platformio.ini` (27 MHz usually works on
+the RPi LCD (A)). Test before relying on it.
 
-O mapeamento é por posição, no layout internacional do MSX (`src/teclado_msx.cpp`):
+## Keyboard
 
-| Teclado USB | MSX |
+The mapping is by position, in the international MSX layout (`src/msx_keyboard.cpp`):
+
+| USB keyboard | MSX |
 |---|---|
-| Letras, números, símbolos | mesma posição |
+| Letters, numbers, symbols | same position |
 | Shift / Ctrl / Caps Lock | SHIFT / CTRL / CAPS |
-| Alt esquerdo / AltGr | GRAPH / CODE |
-| F1 a F5 | F1 a F5 |
-| F6 ou Page Up | SELECT |
-| F7, End ou Pause | STOP |
+| Left Alt / AltGr | GRAPH / CODE |
+| F1 to F5 | F1 to F5 |
+| F6 or Page Up | SELECT |
+| F7, End or Pause | STOP |
 | Home / Insert / Delete / Backspace | HOME / INS / DEL / BS |
-| Setas e teclado numérico | setas e teclado numérico |
-| **F12** | **menu do emulador** |
+| Arrows and numeric keypad | arrows and numeric keypad |
+| **F12** | **emulator menu** |
 
-Com a opção "Setas como joystick" ligada, as setas viram o joystick 1. O Espaço vira o
-botão A e o M vira o botão B; as duas teclas continuam funcionando como teclas também.
+With "Arrows as joystick" on, the arrows become joystick 1. Space becomes button A and M
+becomes button B; both keys still work as keys too.
 
 ## Menu
 
-Abra o menu com **F12** ou tocando na tela. Use as setas, Enter e Esc, ou toque no item.
+Open the menu with **F12** or by touching the screen. Use the arrows, Enter and Esc, or touch
+the item. The number keys 1 to 8 pick the visible row.
 
-- Cartucho 1 e 2: escolher uma ROM em `/openmsx/roms` (o MSX reinicia) ou ejetar
-- Disco A: e B: escolher um `.DSK` em `/openmsx/discos` (troca com o MSX ligado) ou ejetar
-- Máquina: MSX1, MSX2 ou MSX2+, com C-BIOS ou BIOS original
-- Tela: ampliada 1,5x ou nítida 1:1
-- Setas como joystick
-- Reiniciar o MSX
-- Calibrar o touch. Tocar na tela ao ligar também recalibra.
+- Cartridge 1 and 2: choose a ROM in `/openmsx/roms` (the MSX restarts) or eject
+- Disk A: and B: choose a `.DSK` in `/openmsx/disks` (swapped with the MSX running) or eject
+- Hard disk (IDE): choose an image in `/openmsx/hds`, create an empty one or disconnect it
+  (the MSX restarts). Only on machines with an `ide` line.
+- Machine: MSX1, MSX2 or MSX2+, with C-BIOS or an original BIOS
+- Screen: scaled 1.5x or sharp 1:1
+- Arrows as joystick
+- Restart the MSX
+- Calibrate the touch screen. Touching the screen at power-on also recalibrates.
+- **Language: English / Idioma: Portugues** switches the interface language
 
-As escolhas ficam salvas em `/openmsx/emulador.cfg` no cartão e voltam ao ligar.
+The choices are saved in `/openmsx/emulator.cfg` on the card and come back at power-on. The
+LCD font has no accents, so the Portuguese texts are written without them. The serial debug
+log is always in English.
 
-Se a detecção automática errar o mapper de um cartucho, coloque o tipo no nome do arquivo:
-`[KONAMI]`, `[SCC]`, `[ASCII8]`, `[ASCII16]`, `[PLANA]` ou `[GENERIC8]`.
-Exemplo: `Jogo [ASCII16].rom`.
+If the automatic detection gets a cartridge's mapper wrong, put the type in the file name:
+`[KONAMI]`, `[SCC]`, `[ASCII8]`, `[ASCII16]`, `[PLAIN]` or `[GENERIC8]`.
+Example: `Game [ASCII16].rom`.
 
-## Cartão SD
+## SD card
 
-Tudo o que o emulador usa fica no cartão SD (FAT16, FAT32 ou exFAT), na pasta **`/openmsx`**.
-A flash interna do ESP32-S3 guarda só o programa: o `partitions.csv` não tem partição de
-arquivos, e as preferências e a calibração do touch não ficam na NVS.
+Everything the emulator uses is on the SD card (FAT16, FAT32 or exFAT), in the **`/openmsx`**
+folder. The ESP32-S3 internal flash holds only the program: `partitions.csv` has no file
+partition, and the settings and touch calibration are not kept in NVS.
 
-Não é preciso preparar o cartão. Ao ligar, o firmware (`src/cartao.cpp`):
+There is no need to prepare the card. At power-on, the firmware (`src/storage.cpp`):
 
-1. cria `/openmsx` e as subpastas que faltarem;
-2. grava o C-BIOS em `/openmsx/bios/cbios`, só os arquivos que faltarem (ele vem embutido
-   no programa, gerado por `tools/gerar_cbios_embutido.py`);
-3. grava `/openmsx/roms/teste_teclado.rom`, se faltar: um cartucho de teste feito para este
-   projeto (gerado por `tools/gerar_rom_teste_teclado.py`) que mostra na tela o que é digitado.
-   Útil porque o C-BIOS não tem BASIC: sem cartucho ele para em "No cartridge found.";
-4. grava um `LEIA-ME.txt` explicando as pastas, se não houver um.
+1. creates `/openmsx` and the missing subfolders;
+2. writes C-BIOS to `/openmsx/bios/cbios`, only the missing files (it is built into the
+   program, generated by `tools/make_cbios_embedded.py`);
+3. writes `/openmsx/roms/keyboard_test.rom`, if missing: a test cartridge made for this
+   project (generated by `tools/make_keyboard_test_rom.py`) that shows on the screen what is
+   typed. Useful because C-BIOS has no BASIC: without a cartridge it stops at "No cartridge found.";
+4. writes a `README.txt` explaining the folders, if there is none.
 
-**Os arquivos que já estão no cartão são mantidos:**
+**Files already on the card are kept:**
 
-- o cartão nunca é formatado;
-- nada fora de `/openmsx` é criado, alterado ou apagado;
-- dentro de `/openmsx`, um arquivo que já existe não é substituído.
+- the card is never formatted;
+- nothing outside `/openmsx` is created, changed or deleted;
+- inside `/openmsx`, a file that already exists is not replaced.
 
-A única coisa que o MSX grava sozinho são as imagens `.DSK` que você puser num drive, quando
-um programa salva no disquete.
+The only things the MSX writes by itself are the `.DSK` images you put in a drive and the
+hard disk image, when a program saves to disk.
 
 ```
-/openmsx/bios/cbios/      C-BIOS (gravado pelo firmware)
-/openmsx/bios/            BIOS originais: msx2.rom, msx2ext.rom, disk.rom... (opcional)
-/openmsx/roms/            cartuchos .rom/.mx1/.mx2 (pode usar subpastas)
-/openmsx/discos/          imagens .dsk
-/openmsx/emulador.cfg     preferências (apague para voltar ao padrão)
-/openmsx/toque.cal        calibração do touch (apague para calibrar de novo)
-/openmsx/LEIA-ME.txt
+/openmsx/bios/cbios/      C-BIOS (written by the firmware)
+/openmsx/bios/            original BIOS ROMs: msx2.rom, msx2ext.rom, disk.rom... (optional)
+/openmsx/roms/            .rom/.mx1/.mx2 cartridges (subfolders allowed)
+/openmsx/disks/           .dsk images
+/openmsx/hds/             hard disk images for the IDE interface
+/openmsx/machines/        machine descriptions (.txt)
+/openmsx/emulator.cfg     settings (delete it to go back to the defaults)
+/openmsx/touch.cal        touch calibration (delete it to calibrate again)
+/openmsx/README.txt
 ```
 
-A pasta `sd_exemplo/openmsx` do projeto tem a mesma estrutura, se preferir copiar pelo PC.
+The project's `sd_example/openmsx` folder has the same layout, if you prefer to copy it from
+the PC.
 
-## Compilar e gravar
+### Cards from older versions (Portuguese names)
 
-PlatformIO, com a mesma plataforma do Writerdeck:
+Older versions of this firmware used Portuguese names on the card. They keep working, and
+nothing is renamed or deleted:
+
+- if `/openmsx/maquinas` exists and `/openmsx/machines` does not, the machines are read from
+  (and the defaults written to) `/openmsx/maquinas`; the same for `/openmsx/discos` and
+  `/openmsx/disks`;
+- machine files with the old keys (`nome`, `modelo`, `disco`, `cartucho1`, `cartucho2`,
+  `opcional`, `nenhum`) are still accepted;
+- if there is no `emulator.cfg`, the settings are read from `emulador.cfg` (old keys and
+  values converted) and saved from then on to `emulator.cfg`; `toque.cal` is read if there is
+  no `touch.cal`.
+
+## Build and flash
+
+PlatformIO, with the same platform as the Writerdeck:
 
 ```bash
 pio run -t upload
@@ -176,32 +259,65 @@ pio run -t upload
 pio device monitor
 ```
 
-A Serial sai pela UART0, já que a USB nativa fica com o teclado.
+Serial goes out through UART0, since the native USB port is used by the keyboard.
 
-## Teste no PC
+## PC tests
 
-`tools/teste_host` compila o núcleo do emulador e o `Display.cpp` no Linux, sem a placa. Os
-stubs ficam em `tools/teste_host/stubs`. O teste dá boot no C-BIOS e grava a tela final do
-LCD em PPM. Foi assim que as imagens acima foram geradas.
+`tools/host_test` builds the emulator core and `Display.cpp` on Linux, without the board. The
+stubs are in `tools/host_test/stubs`. The test boots C-BIOS and saves the final screen as PPM.
+That is how the images above were made.
+
+`test_host` builds the machine from a file in `sd_example/openmsx/machines`, as the firmware
+does (`SD_ROOT` changes the folder that plays the card):
 
 ```bash
-cd tools/teste_host && g++ -O2 -std=gnu++17 -Istubs -I../../src -o teste_host teste_host.cpp host_stubs.cpp ../../src/msx/*.cpp
+cd tools/host_test && g++ -O2 -std=gnu++17 -DHOST_TEST -Istubs -I../../src -o test_host test_host.cpp host_stubs.cpp ../../src/machines.cpp ../../src/storage.cpp ../../src/lang.cpp ../../src/msx/*.cpp
 ```
 
 ```bash
-cd tools/teste_host && ./teste_host 1 600 tela.ppm
+cd tools/host_test && ./test_host 02_msx2_cbios.txt 600 screen.ppm ../../sd_example/openmsx/roms/keyboard_test.rom - "hello"
 ```
 
-## Limitações conhecidas
+`test_display` takes a frame saved by `test_host` and makes the two LCD images (scaled and
+sharp):
 
-- Os comandos do VDP terminam na hora, sem o tempo real. Jogos que dependem da duração dos
-  comandos podem ficar mais rápidos.
-- Ainda não são emulados: scroll horizontal do V9958 (R26/R27), entrelaçado, MSX-MUSIC
-  (FM-PAC), MSX-AUDIO, Kanji, cassete, mouse e SRAM de cartuchos (ASCII com save).
-- O RTC guarda o que é gravado nele, mas o relógio não avança.
+```bash
+cd tools/host_test && g++ -O2 -std=gnu++17 -DHOST_TEST -Istubs -I../../src -o test_display test_display.cpp host_stubs.cpp ../../src/Display.cpp && ./test_display screen.ppm 0 screen
+```
 
-## Licença
+`test_storage` prepares a simulated card in a folder and checks that the files already there
+are kept:
 
-GPL-2.0, a mesma do openMSX, em que a arquitetura se baseia (veja `LICENSE`). O C-BIOS
-embutido (e em `sd_exemplo`) tem licença própria, do tipo BSD. A biblioteca
-`lib/ESP32_USB_Host_HID` é Apache-2.0.
+```bash
+cd tools/host_test && g++ -O2 -std=gnu++17 -DHOST_TEST -Istubs -I../../src -o test_storage test_storage.cpp host_stubs.cpp ../../src/storage.cpp ../../src/machines.cpp ../../src/lang.cpp
+```
+
+`test_tc8566af` talks to the Panasonic controller through the disk ROM addresses (SPECIFY,
+RECALIBRATE, SEEK, READ/WRITE DATA, Terminal Count, READ ID, FORMAT and bank switching) on a
+`.DSK` image with known contents:
+
+```bash
+cd tools/host_test && g++ -O2 -std=gnu++17 -DHOST_TEST -Istubs -I../../src -o test_tc8566af test_tc8566af.cpp host_stubs.cpp ../../src/msx/*.cpp && ./test_tc8566af
+```
+
+`test_ide` builds a board with the Sunrise IDE interface in slot 1 and checks the ROM bank
+switch, IDENTIFY, reading and writing sectors on a 2 MB image, the errors (outside the disk
+and unknown command), the missing slave and the software reset:
+
+```bash
+cd tools/host_test && g++ -O2 -std=gnu++17 -DHOST_TEST -Istubs -I../../src -o test_ide test_ide.cpp host_stubs.cpp ../../src/msx/*.cpp && ./test_ide
+```
+
+## Known limitations
+
+- VDP commands finish at once, without the real timing. Games that depend on how long the
+  commands take may run faster.
+- Not emulated yet: V9958 horizontal scroll (R26/R27), interlace, MSX-MUSIC (FM-PAC),
+  MSX-AUDIO, Kanji, cassette, mouse and cartridge SRAM (ASCII with save).
+- The RTC keeps what is written to it, but the clock does not advance.
+
+## License
+
+GPL-2.0, the same as openMSX, on which the architecture is based (see `LICENSE`). The built-in
+C-BIOS (also in `sd_example`) has its own BSD-style license. The
+`lib/ESP32_USB_Host_HID` library is Apache-2.0.
