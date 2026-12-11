@@ -40,7 +40,7 @@ The modules are in `src/msx/`. The equivalent openMSX names are in parentheses.
 | SCC (`SCC`) | `Sound.cpp` | 5 wave channels. |
 | PSG (`AY8910`) | `Sound.cpp` | 3 channels, noise and envelope. It also reads the joystick. |
 | PPI / keyboard (`MSXPPI`) | `MSXMotherBoard.cpp` | 11x8 matrix, CAPS LED and key click. |
-| RTC (`RP5C01`) | `MSXMotherBoard.cpp` | Clock registers and RAM. The clock does not advance. |
+| RTC (`RP5C01`) | `MSXMotherBoard.cpp` | Clock registers and the CMOS RAM, saved on the card for each machine (`/openmsx/cmos`). The clock does not advance. |
 | Disk (`WD2793`, `PhilipsFDC`, `NationalFDC`) | `Devices.cpp` | 360/720 KB `.DSK` images on the SD card, drives A: and B:. Read, write and format. |
 | Panasonic disk (`TC8566AF`, `TurboRFDC`) | `Devices.cpp` | The uPD765 compatible controller of the FS-A1WX/WSX (and turboR), with the ROM in 16 KB banks. Same `.DSK` images, read by sector (no raw track or timing emulation). |
 | Sunrise IDE interface (`SunriseIDE`, `IDEHD`) | `Devices.cpp` | Flash ROM of up to 512 KB in 16 KB banks, IDE registers at 7C00–7EFF and an ATA hard disk (IDENTIFY, LBA sector read/write, software reset) in an image on the card. Without an image, it answers like a missing drive. |
@@ -85,7 +85,16 @@ same machines, built into the program:
 | `12_msx2_original.txt` | MSX2 (original BIOS) | `msx2.rom`, `msx2ext.rom`, `disk.rom` (optional) | Philips |
 | `13_msx1_original.txt` | MSX1 (original BIOS) | `msx.rom`, `disk.rom` (optional) | Philips |
 
-The machine in use is saved in `/openmsx/emulator.cfg` by its file name.
+The machine in use is saved in `/openmsx/emulator.cfg` by its file name and starts again at
+the next power-on. If that machine is gone or does not start (a missing BIOS file, an error in
+its file), the emulator starts the MSX2 with C-BIOS (`02_msx2_cbios.txt`), and then the first
+machine that works.
+
+On MSX2 and MSX2+ machines, the RTC memory (the "battery-backed CMOS" where the BIOS keeps
+`SET SCREEN`, `SET BEEP`, `SET TITLE`, `SET PROMPT`, the screen adjust...) is saved in
+`/openmsx/cmos/<machine>.cmos`, one file per machine. It is written 1 s after the MSX stops
+changing it, and also before switching machines or opening the menu. Delete the file to go
+back to the BIOS defaults.
 
 **C-BIOS** is a free BIOS (BSD-style license, see `sd_example/openmsx/bios/cbios/README_cbios_license.txt`).
 It is built into the firmware, which writes it to the card by itself (see "SD card" below). It
@@ -120,8 +129,12 @@ ide        = 3-3 sunrise/nextor.rom      # ROM in /openmsx/bios/sunrise
   the same slot.
 - The hard disk image is in `/openmsx/hds`, chosen in the menu under **Hard disk (IDE)**. It is
   a raw file, like the openMSX hard disk images (`.dsk`, `.hdd`, `.img`...).
-- The menu can also create an empty 32 or 128 MB image. To use it, partition and format it on
-  the MSX with Nextor's FDISK (`CALL FDISK` in BASIC) and restart.
+- The menu can also create a new 32 or 128 MB image, already partitioned and formatted (one
+  empty FAT16 partition, `src/hd_image.cpp`): Nextor shows it as a drive right away. To change
+  the partitions, use Nextor's FDISK (`CALL FDISK` in BASIC) and restart. An image of zeros
+  (made on the PC, for example) has no partition: Nextor loads, but shows no drive until it is
+  partitioned with FDISK.
+- With the original Sunrise firmware (not Nextor), partition the disk with its own tools.
 - Changing or disconnecting the hard disk restarts the MSX.
 
 ## Fitting the resolution to the 480x320 LCD
@@ -176,7 +189,7 @@ the item. The number keys 1 to 8 pick the visible row.
 
 - Cartridge 1 and 2: choose a ROM in `/openmsx/roms` (the MSX restarts) or eject
 - Disk A: and B: choose a `.DSK` in `/openmsx/disks` (swapped with the MSX running) or eject
-- Hard disk (IDE): choose an image in `/openmsx/hds`, create an empty one or disconnect it
+- Hard disk (IDE): choose an image in `/openmsx/hds`, create a formatted one or disconnect it
   (the MSX restarts). Only on machines with an `ide` line.
 - Machine: MSX1, MSX2 or MSX2+, with C-BIOS or an original BIOS
 - Screen: scaled 1.5x or sharp 1:1
@@ -224,6 +237,7 @@ hard disk image, when a program saves to disk.
 /openmsx/roms/            .rom/.mx1/.mx2 cartridges (subfolders allowed)
 /openmsx/disks/           .dsk images
 /openmsx/hds/             hard disk images for the IDE interface
+/openmsx/cmos/            RTC memory (BIOS settings) of each MSX2/2+ machine
 /openmsx/machines/        machine descriptions (.txt)
 /openmsx/emulator.cfg     settings (delete it to go back to the defaults)
 /openmsx/touch.cal        touch calibration (delete it to calibrate again)
@@ -308,13 +322,26 @@ and unknown command), the missing slave and the software reset:
 cd tools/host_test && g++ -O2 -std=gnu++17 -DHOST_TEST -Istubs -I../../src -o test_ide test_ide.cpp host_stubs.cpp ../../src/msx/*.cpp && ./test_ide
 ```
 
+`test_hd_image` writes a new hard disk image the way the menu does (MBR and an empty FAT16
+partition). Check it with `fsck.fat -n` on the partition, or boot Nextor on it with `test_host`
+(the `HD` variable inserts a hard disk image, relative to `SD_ROOT`):
+
+```bash
+cd tools/host_test && g++ -O2 -std=gnu++17 -o test_hd_image test_hd_image.cpp ../../src/hd_image.cpp && ./test_hd_image hd.dsk 32
+```
+
+```bash
+cd tools/host_test && HD=/openmsx/hds/hd.dsk ./test_host my_ide_machine.txt 2400 screen.ppm - - "files
+"
+```
+
 ## Known limitations
 
 - VDP commands finish at once, without the real timing. Games that depend on how long the
   commands take may run faster.
 - Not emulated yet: V9958 horizontal scroll (R26/R27), interlace, MSX-MUSIC (FM-PAC),
   MSX-AUDIO, Kanji, cassette, mouse and cartridge SRAM (ASCII with save).
-- The RTC keeps what is written to it, but the clock does not advance.
+- The RTC memory is kept (and saved on the card), but the clock does not advance.
 
 ## License
 

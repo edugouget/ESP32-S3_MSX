@@ -27,6 +27,9 @@ using namespace msx;
 const char* const OLD_MACHINE[] = {"01_msx2p_cbios.txt", "02_msx2_cbios.txt", "03_msx1_cbios.txt",
                                    "11_msx2p_original.txt", "12_msx2_original.txt", "13_msx1_original.txt"};
 
+// Machine used when the saved one is missing or does not start: the MSX2 with C-BIOS
+constexpr const char* DEFAULT_MACHINE = "02_msx2_cbios.txt";
+
 MSXMotherBoard* mb = nullptr;
 int currentMachine_ = -1;
 String machineFile_;   // file in the machines folder of the machine in use
@@ -39,6 +42,8 @@ int16_t* audioBuf = nullptr;
 int64_t nextFrame = 0;
 uint32_t frameCount = 0, drawnCount = 0, secondStart = 0;
 int touchCount = 0;
+bool cmosPending = false;   // the MSX changed its RTC memory and it was not saved yet
+uint32_t cmosChangedMs = 0;
 
 bool exists(const String& path) {
   if (!sdcard::mounted()) return false;
@@ -100,6 +105,55 @@ void savePrefs() {
   storage::setSetting("margin80", String(display::margin80()));   // pixels on each side in the 80 column mode
   storage::setSetting("language", lang::code());
   storage::saveSettings();
+}
+
+// RTC memory of the machine in use: /openmsx/cmos/<machine file without .txt>.cmos (52 bytes,
+// one nibble per byte, like the 4 blocks of 13 registers of the RP5C01)
+String cmosPath() {
+  String base = machineFile_;
+  if (base.endsWith(".txt") || base.endsWith(".TXT")) base.remove(base.length() - 4);
+  return String(DIR_CMOS) + "/" + base + ".cmos";
+}
+
+void loadCmos() {
+  cmosPending = false;
+  if (!mb || !mb->hasRtc() || !sdcard::mounted()) return;
+  uint8_t data[MSXMotherBoard::RTC_BYTES];
+  LcdLock lock;
+  const String path = cmosPath();
+  fs::File f = sdcard::fs().open(path, "r");
+  if (!f) return;   // first time: the BIOS fills in its defaults
+  const bool ok = f.size() == sizeof(data) && f.read(data, sizeof(data)) == sizeof(data);
+  f.close();
+  if (ok) {
+    mb->setRtc(data);
+    mb->clearRtcChanged();
+    DBG(DBG_SYS, "CMOS: %s loaded", path.c_str());
+  } else {
+    DBG(DBG_SYS, "CMOS: %s has the wrong size - ignored", path.c_str());
+  }
+}
+
+void saveCmos() {
+  cmosPending = false;
+  if (!mb || !mb->hasRtc() || !sdcard::mounted()) return;
+  uint8_t data[MSXMotherBoard::RTC_BYTES];
+  mb->getRtc(data);
+  LcdLock lock;
+  const String path = cmosPath();
+  if (!sdcard::fs().exists(DIR_CMOS)) sdcard::fs().mkdir(DIR_CMOS);
+  fs::File f = sdcard::fs().open(path, "w");
+  const bool ok = f && f.write(data, sizeof(data)) == sizeof(data);
+  if (f) f.close();
+  DBG(DBG_SYS, "CMOS: %s %s", path.c_str(), ok ? "saved" : "NOT saved");
+}
+
+// Saves the RTC memory if the MSX changed it (before switching machines or opening the menu)
+void flushCmos() {
+  if (mb && (cmosPending || mb->rtcChanged())) {
+    mb->clearRtcChanged();
+    saveCmos();
+  }
 }
 
 String fileNameOf(const String& c) {
@@ -172,6 +226,7 @@ bool switchMachine(int i, String& error) {
     cfg.nParts++;
   }
 
+  flushCmos();   // the RTC memory of the machine that is leaving
   delete mb;
   mb = new MSXMotherBoard(cfg);
   freeAll();   // (the board already took what it uses; leftovers are freed)
@@ -183,6 +238,7 @@ bool switchMachine(int i, String& error) {
   }
   currentMachine_ = i;
   machineFile_ = def.file;
+  loadCmos();   // before the reset: the BIOS reads its settings from the RTC at boot
   DBG(DBG_SYS, "Machine: %s [%s] (free internal heap %u, free PSRAM %u)", def.name.c_str(), def.file.c_str(),
       (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
@@ -272,11 +328,18 @@ bool begin() {
   machines::load();
   // "machine" = file in the machines folder (old versions saved a number)
   String saved = storage::setting("machine");
-  if (saved.length() && isdigit((unsigned char)saved.c_str()[0])) {
+  // (only a value that is all digits: the file names also start with digits, "12_msx2_original.txt")
+  bool oldNumber = saved.length() > 0;
+  for (size_t k = 0; k < saved.length(); k++) oldNumber &= isdigit((unsigned char)saved[k]) != 0;
+  if (oldNumber) {
     const int n = atoi(saved.c_str());
     saved = n >= 0 && n < (int)(sizeof(OLD_MACHINE) / sizeof(OLD_MACHINE[0])) ? OLD_MACHINE[n] : "";
   }
+  // The last machine used; if there is none (or it is gone), the MSX2 with C-BIOS
+  const int cbios2 = machines::find(DEFAULT_MACHINE);
   int m = saved.length() ? machines::find(saved) : -1;
+  if (m < 0) DBG(DBG_SYS, "Saved machine \"%s\" not found in %s", saved.c_str(), storage::machinesDir().c_str());
+  if (m < 0) m = cbios2;
   if (m < 0) m = 0;
   cartPath_[0] = storage::setting("cartridge1");
   cartPath_[1] = storage::setting("cartridge2");
@@ -297,13 +360,14 @@ bool begin() {
                           "automaticamente). Coloque um cartao FAT32/exFAT e reinicie. ")) +
                     sdcard::error());
   }
-  // Tries the saved machine; if a file is missing, the first available one
+  // Tries the saved machine; if it fails (missing file, error in the machine file), the MSX2
+  // with C-BIOS, and then the first one that starts
   String error;
   if (!switchMachine(m, error)) {
-    DBG(DBG_SYS, "Machine %d: %s", m, error.c_str());
-    bool ok = false;
+    DBG(DBG_SYS, "Machine %s: %s - trying %s", saved.c_str(), error.c_str(), DEFAULT_MACHINE);
+    bool ok = cbios2 >= 0 && cbios2 != m && switchMachine(cbios2, error);
     for (int i = 0; i < machines::count() && !ok; i++) {
-      if (i != m && machineAvailable(i)) ok = switchMachine(i, error);
+      if (i != m && i != cbios2 && machineAvailable(i)) ok = switchMachine(i, error);
     }
     if (!ok) {
       errorScreen(TR("MSX BIOS not found", "BIOS do MSX nao encontrada"),
@@ -339,6 +403,7 @@ void step() {
     touched = lcdTouch(x, y);
   }
   if (menuRequested || touched) {
+    flushCmos();
     menu::open();
     msx_keyboard::releaseAll();
     nextFrame = esp_timer_get_time();
@@ -373,6 +438,14 @@ void step() {
   }
 
   const uint32_t nowMs = millis();
+  // RTC memory: saved 1 s after the MSX stops changing it (SET SCREEN writes several registers)
+  if (mb->rtcChanged()) {
+    mb->clearRtcChanged();
+    cmosPending = true;
+    cmosChangedMs = nowMs;
+  } else if (cmosPending && nowMs - cmosChangedMs >= 1000) {
+    saveCmos();
+  }
   if (nowMs - secondStart >= 5000) {
     DBG(DBG_SYS, "Emulation: %lu frames/s, drawn %lu/s, LCD %lu/s",
         (unsigned long)(frameCount * 1000 / (nowMs - secondStart)),

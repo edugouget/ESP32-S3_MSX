@@ -219,7 +219,10 @@ uint8_t MSXMotherBoard::readRtc() {
 void MSXMotherBoard::writeRtc(uint8_t v) {
   v &= 0x0F;
   if (rtcReg_ == 13) rtcMode_ = v;
-  else if (rtcReg_ < 13) rtc_[rtcMode_ & 3][rtcReg_] = v;
+  else if (rtcReg_ < 13 && rtc_[rtcMode_ & 3][rtcReg_] != v) {
+    rtc_[rtcMode_ & 3][rtcReg_] = v;
+    rtcChanged_ = true;
+  }
 }
 
 // ---------------------------------------------------------------- execution

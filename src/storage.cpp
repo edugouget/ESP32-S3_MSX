@@ -34,7 +34,8 @@ const char README[] =
     "              Wrong mapper? Put it in the name: [KONAMI] [SCC] [ASCII8] [ASCII16]\r\n"
     "              MSX-DOS 2 cartridge: \"DOS2\" in the name (e.g. MSXDOS22.ROM)\r\n"
     "disks/        floppy disk images .dsk (360 or 720 KB)\r\n"
-    "hds/          hard disk images for the Sunrise IDE interface (the menu creates an empty one)\r\n"
+    "hds/          hard disk images for the Sunrise IDE interface (the menu creates a formatted one)\r\n"
+    "cmos/         RTC memory of each MSX2/2+ machine (SET SCREEN, SET BEEP...), written by the emulator\r\n"
     "machines/     one machine per .txt file: name, model and the slot of each ROM,\r\n"
     "              RAM and disk (see the examples). Edit them or create others freely.\r\n"
     "              Sunrise IDE: \"ide = 3-3 sunrise/nextor.rom\" (ROM in bios/sunrise)\r\n"
@@ -154,7 +155,8 @@ bool prepare() {
   disksFolder = pickFolder(DIR_DISKS, DIR_DISKS_OLD);
   machinesFolder = pickFolder(DIR_MACHINES, DIR_MACHINES_OLD);
   bool ok = makeDir(DIR_ROOT) && makeDir(DIR_BIOS) && makeDir(DIR_ROMS) && makeDir(disksFolder.c_str()) &&
-            makeDir(machinesFolder.c_str()) && makeDir(DIR_HDS);
+            makeDir(machinesFolder.c_str()) && makeDir(DIR_HDS) &&
+            makeDir(DIR_CMOS);
   const String cbiosDir = String(DIR_BIOS) + "/cbios";
   ok = ok && makeDir(cbiosDir.c_str());
   if (!ok) return false;
@@ -200,7 +202,10 @@ void loadSettings() {
   settingsChanged = false;
   if (!sdcard::mounted()) return;
   LcdLock lock;
-  if (readSettingsFile(SETTINGS_FILE)) return;
+  if (readSettingsFile(SETTINGS_FILE)) {
+    DBG(DBG_SYS, "Settings: %s read (machine=%s)", SETTINGS_FILE, setting("machine", "").c_str());
+    return;
+  }
   // Old emulador.cfg (Portuguese keys): translated; emulator.cfg is written at the next save
   if (!readSettingsFile(SETTINGS_FILE_OLD)) return;
   for (auto& s : settings) {
@@ -244,6 +249,7 @@ bool saveSettings() {
   LcdLock lock;
   const bool ok = writeFile(SETTINGS_FILE, (const uint8_t*)txt.c_str(), txt.length());
   if (ok) settingsChanged = false;
+  DBG(DBG_SYS, "Settings: %s %s (machine=%s)", SETTINGS_FILE, ok ? "saved" : "NOT saved", setting("machine", "").c_str());
   return ok;
 }
 

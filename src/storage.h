@@ -8,6 +8,7 @@
     /openmsx/roms/         cartridges (.rom .mx1 .mx2)
     /openmsx/disks/        floppy disk images (.dsk)
     /openmsx/hds/          hard disk images (Sunrise IDE interface)
+    /openmsx/cmos/         RTC memory (BIOS settings) of each MSX2/2+ machine, <machine>.cmos
     /openmsx/machines/     machine descriptions (.txt, see machines.h)
     /openmsx/emulator.cfg  settings (machine, cartridges, disks, screen, joystick, language)
     /openmsx/touch.cal     touch calibration

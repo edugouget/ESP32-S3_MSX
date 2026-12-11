@@ -12,3 +12,4 @@ tools/host_test/test_display
 tools/host_test/test_storage
 tools/host_test/test_tc8566af
 tools/host_test/test_ide
+tools/host_test/test_hd_image

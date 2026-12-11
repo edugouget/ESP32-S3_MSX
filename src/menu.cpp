@@ -9,6 +9,7 @@
 #include "Display.h"
 #include "config.h"
 #include "emulator.h"
+#include "hd_image.h"
 #include "lang.h"
 #include "lcd.h"
 #include "msx_keyboard.h"
@@ -317,7 +318,8 @@ void diskMenu(int d) {
   }
 }
 
-// Creates an empty hard disk image (zeros) in /openmsx/hds; Nextor's FDISK (CALL FDISK) partitions it.
+// Creates a new hard disk image in /openmsx/hds: one FAT16 partition, already formatted and empty
+// (hd_image), so Nextor mounts it at boot without FDISK.
 String createHd(uint32_t mb) {
   String path;
   for (int n = 1; n < 100; n++) {
@@ -340,7 +342,14 @@ String createHd(uint32_t mb) {
   }
   bool ok = (bool)f;
   const uint32_t total = mb * 1024u * 1024u;
+  const hd_image::Layout layout = hd_image::layout(total / 512);
   for (uint32_t done = 0; ok && done < total; done += BLOCK) {
+    const uint32_t first = done / 512;
+    if (first < layout.dataStart) {   // MBR, boot sector, FATs and root directory
+      for (uint32_t i = 0; i < BLOCK / 512; i++) hd_image::sector(layout, first + i, zeros + i * 512);
+    } else if (first < layout.dataStart + BLOCK / 512) {
+      memset(zeros, 0, BLOCK);         // the rest of the image is zeros
+    }
     if ((done & 0xFFFFF) == 0) {   // every 1 MB
       const String t = path + " - " + String(done >> 20) + TR(" of ", " de ") + String(mb) + " MB";
       message(TR("Creating hard disk...", "Criando HD..."), t.c_str(), false);
@@ -367,8 +376,8 @@ void hdMenu() {
     return;
   }
   std::vector<String> opts = {TR("Choose a hard disk image", "Escolher imagem do HD"), TR("Disconnect the hard disk", "Desligar o HD"),
-                            TR("Create an empty 32 MB hard disk", "Criar HD vazio de 32 MB"),
-                            TR("Create an empty 128 MB hard disk", "Criar HD vazio de 128 MB")};
+                            TR("Create a formatted 32 MB hard disk", "Criar HD formatado de 32 MB"),
+                            TR("Create a formatted 128 MB hard disk", "Criar HD formatado de 128 MB")};
   const int r = list(TR("Hard disk (IDE)", "HD (IDE)"), opts, 0);
   String c;
   if (r == 0) {

@@ -16,6 +16,7 @@
     slot 3-2 : RAM with memory mapper
 */
 #include <stdint.h>
+#include <string.h>
 
 #include "Devices.h"
 #include "Sound.h"
@@ -70,6 +71,18 @@ class MSXMotherBoard {
   bool insertHd(int n, const char* path) { return ide_ && ide_->insert(n, path); }
   void ejectHd(int n) { if (ide_) ide_->eject(n); }
   const char* hdName(int n) const { return ide_ ? ide_->name(n) : ""; }
+
+  // RTC RP5C01 memory (MSX2 and up): 4 blocks of 13 nibbles. Blocks 2 and 3 are the battery
+  // backed CMOS with the BIOS settings (SET SCREEN, SET BEEP, SET TITLE...). The emulator saves
+  // them on the card so they survive a restart.
+  static constexpr int RTC_BYTES = 4 * 13;
+  bool hasRtc() const { return model_ != Model::MSX1; }
+  void getRtc(uint8_t* out) const { memcpy(out, rtc_, RTC_BYTES); }
+  void setRtc(const uint8_t* in) {
+    for (int i = 0; i < RTC_BYTES; i++) (&rtc_[0][0])[i] = in[i] & 0x0F;
+  }
+  bool rtcChanged() const { return rtcChanged_; }   // written by the MSX since clearRtcChanged()
+  void clearRtcChanged() { rtcChanged_ = false; }
 
   // A whole frame (262 or 313 lines). audio = nullptr: no sound.
   void runFrame(Frame* q, bool draw, int16_t* audio, int samples, uint32_t rate);
@@ -135,6 +148,7 @@ class MSXMotherBoard {
   // RTC RP5C01
   uint8_t rtcReg_ = 0, rtcMode_ = 0;
   uint8_t rtc_[4][13] = {};
+  bool rtcChanged_ = false;
   uint8_t f4_ = 0;
 
   int line_ = 0;

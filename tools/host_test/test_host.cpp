@@ -46,6 +46,14 @@ int main(int argc, char** argv) {
     mb.insertCartridge(c2 ? 1 : 0, read(argv[4] + (c2 ? 2 : 0)), RomType::AUTO);
   }
   if (argc > 5 && argv[5][0] && strcmp(argv[5], "-")) printf("disk: %d\n", mb.insertDisk(0, argv[5]));
+  // CMOS=<file>: RTC memory loaded before the boot (if it exists) and saved at the end
+  const char* cmos = getenv("CMOS");
+  if (cmos) {
+    uint8_t d[MSXMotherBoard::RTC_BYTES];
+    FILE* c = fopen(cmos, "rb");
+    if (c) { if (fread(d, 1, sizeof(d), c) == sizeof(d)) { mb.setRtc(d); printf("cmos loaded\n"); } fclose(c); }
+  }
+  if (getenv("HD")) printf("hd: %d\n", mb.insertHd(0, getenv("HD")));
   mb.reset();
   Frame* q = (Frame*)calloc(1, sizeof(Frame));
   int16_t audio[400];
@@ -61,11 +69,19 @@ int main(int argc, char** argv) {
     memset(mat, 0xFF, 11);
     if (i >= frames / 2 && pos < strlen(text)) {
       int phase = (i - frames / 2) % 6, l, b;
-      keyOf(text[pos], l, b);
+      const bool shift = text[pos] == '"';   // SHIFT+2 in the international layout
+      keyOf(shift ? '2' : text[pos], l, b);
       if (phase < 3 && l >= 0) mat[l] &= ~(1 << b);
+      if (phase < 3 && shift) mat[6] &= ~1;
       if (phase == 5) pos++;
     }
     mb.setMatrix(mat); mb.runFrame(q, true, audio, 367, 22050);
+  }
+  if (cmos) {
+    uint8_t d[MSXMotherBoard::RTC_BYTES];
+    mb.getRtc(d);
+    FILE* c = fopen(cmos, "wb"); fwrite(d, 1, sizeof(d), c); fclose(c);
+    printf("cmos saved (changed %d)\n", (int)mb.rtcChanged());
   }
   FILE* f = fopen(out, "wb");
   fprintf(f, "P6 512 %d 255\n", q->lines);

@@ -39,6 +39,7 @@ constexpr const char* DIR_ROOT = "/openmsx";
 constexpr const char* DIR_BIOS = "/openmsx/bios";
 constexpr const char* DIR_ROMS = "/openmsx/roms";
 constexpr const char* DIR_HDS  = "/openmsx/hds";   // hard disk images (IDE interface)
+constexpr const char* DIR_CMOS = "/openmsx/cmos";  // RTC memory (BIOS settings) of each MSX2/2+ machine
 // The disk and machine folders: storage::disksDir() and storage::machinesDir() return these, or
 // the old Portuguese folders ("discos", "maquinas") when the card already has them.
 constexpr const char* DIR_DISKS        = "/openmsx/disks";
