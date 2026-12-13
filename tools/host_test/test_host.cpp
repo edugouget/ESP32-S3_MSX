@@ -69,8 +69,9 @@ int main(int argc, char** argv) {
     memset(mat, 0xFF, 11);
     if (i >= frames / 2 && pos < strlen(text)) {
       int phase = (i - frames / 2) % 6, l, b;
-      const bool shift = text[pos] == '"';   // SHIFT+2 in the international layout
-      keyOf(shift ? '2' : text[pos], l, b);
+      const char ch = text[pos];
+      const bool shift = ch == '"' || ch == ':';   // SHIFT+2 and SHIFT+; in the international layout
+      if (ch == ':') { l = 1; b = 7; } else keyOf(shift ? '2' : ch, l, b);
       if (phase < 3 && l >= 0) mat[l] &= ~(1 << b);
       if (phase < 3 && shift) mat[6] &= ~1;
       if (phase == 5) pos++;

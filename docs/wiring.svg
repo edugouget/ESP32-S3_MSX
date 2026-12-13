@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="760" viewBox="0 0 900 760" font-family="Arial, Helvetica, sans-serif">
+  <title>ESP32-S3 MSX emulator - wiring</title>
+  <rect x="0" y="0" width="900" height="760" fill="#ffffff"/>
+
+  <!-- ESP32-S3 -->
+  <rect x="40" y="60" width="220" height="560" rx="10" fill="#EEEDFE" stroke="#534AB7"/>
+  <text x="150" y="38" font-size="15" font-weight="bold" fill="#26215C" text-anchor="middle">ESP32-S3 N16R8</text>
+  <text x="150" y="80" font-size="12" fill="#3C3489" text-anchor="middle">16 MB flash, 8 MB PSRAM</text>
+  <g font-size="13" fill="#26215C" text-anchor="end">
+    <text x="250" y="104">SCLK  GPIO 12</text>
+    <text x="250" y="129">MOSI  GPIO 11</text>
+    <text x="250" y="154">MISO  GPIO 13</text>
+    <text x="250" y="179">LCD CS  GPIO 10</text>
+    <text x="250" y="204">LCD DC  GPIO 9</text>
+    <text x="250" y="229">LCD RST  GPIO 8</text>
+    <text x="250" y="254">TOUCH CS  GPIO 14</text>
+    <text x="250" y="279">SD CS  GPIO 6</text>
+    <text x="250" y="514">I2S BCLK  GPIO 4</text>
+    <text x="250" y="539">I2S LRCK  GPIO 5</text>
+    <text x="250" y="564">I2S DOUT  GPIO 7</text>
+  </g>
+  <g font-size="12" fill="#3C3489">
+    <text x="56" y="340">Power for the modules:</text>
+    <text x="56" y="358">5V, 3V3 and GND pins</text>
+    <text x="56" y="400">Do not use:</text>
+    <text x="56" y="418">GPIO 0, 3, 45, 46 (strapping)</text>
+    <text x="56" y="436">GPIO 19, 20 (USB)</text>
+    <text x="56" y="454">GPIO 26-32 (flash)</text>
+    <text x="56" y="472">GPIO 33-37 (PSRAM)</text>
+    <text x="56" y="490">GPIO 43, 44 (UART0)</text>
+  </g>
+  <g fill="#534AB7">
+    <circle cx="260" cy="100" r="3"/><circle cx="260" cy="125" r="3"/><circle cx="260" cy="150" r="3"/>
+    <circle cx="260" cy="175" r="3"/><circle cx="260" cy="200" r="3"/><circle cx="260" cy="225" r="3"/>
+    <circle cx="260" cy="250" r="3"/><circle cx="260" cy="275" r="3"/>
+    <circle cx="260" cy="510" r="3"/><circle cx="260" cy="535" r="3"/><circle cx="260" cy="560" r="3"/>
+  </g>
+
+  <!-- Shared SPI bus -->
+  <g stroke="#0F6E56" stroke-width="2" fill="none">
+    <path d="M260 100 H558"/><path d="M330 100 V400 H558"/>
+    <path d="M260 125 H558"/><path d="M350 125 V420 H558"/>
+    <path d="M260 150 H558"/><path d="M370 150 V440 H558"/>
+  </g>
+  <g fill="#0F6E56"><circle cx="330" cy="100" r="4"/><circle cx="350" cy="125" r="4"/><circle cx="370" cy="150" r="4"/></g>
+  <text x="432" y="304" font-size="12" fill="#0F6E56">shared SPI bus</text>
+
+  <!-- Chip selects and control -->
+  <g stroke="#534AB7" stroke-width="1.5" fill="none">
+    <path d="M260 175 H558"/><path d="M260 200 H558"/><path d="M260 225 H558"/><path d="M260 250 H558"/>
+    <path d="M260 275 H420 V380 H558"/>
+  </g>
+
+  <!-- LCD + touch -->
+  <text x="560" y="62" font-size="15" font-weight="bold" fill="#04342C">Waveshare 3.5" RPi LCD (A)</text>
+  <text x="560" y="78" font-size="12" fill="#085041">ILI9486 480x320 + XPT2046 touch, 26-pin header</text>
+  <rect x="560" y="86" width="300" height="254" rx="8" fill="#E1F5EE" stroke="#0F6E56"/>
+  <g font-size="13" fill="#04342C">
+    <text x="572" y="104">pin 23  LCD_SCK / TP_SCK</text>
+    <text x="572" y="129">pin 19  LCD_SI / TP_SI</text>
+    <text x="572" y="154">pin 21  TP_SO</text>
+    <text x="572" y="179">pin 24  LCD_CS</text>
+    <text x="572" y="204">pin 18  LCD_RS (data/command)</text>
+    <text x="572" y="229">pin 22  RST</text>
+    <text x="572" y="254">pin 26  TP_CS</text>
+    <text x="572" y="279">pin 2, 4  5V</text>
+    <text x="572" y="304">pin 1, 17  3V3</text>
+    <text x="572" y="329">pin 6, 9  GND   (pin 11 TP_IRQ: unused)</text>
+  </g>
+
+  <!-- microSD -->
+  <text x="560" y="358" font-size="15" font-weight="bold" fill="#04342C">microSD reader (SPI module)</text>
+  <rect x="560" y="364" width="300" height="104" rx="8" fill="#E1F5EE" stroke="#0F6E56"/>
+  <g font-size="13" fill="#04342C">
+    <text x="572" y="384">CS</text>
+    <text x="572" y="404">SCK</text>
+    <text x="572" y="424">MOSI</text>
+    <text x="572" y="444">MISO</text>
+    <text x="572" y="462">VCC (3V3 or 5V, per module), GND</text>
+  </g>
+
+  <!-- I2S amplifier (optional) -->
+  <text x="560" y="494" font-size="15" font-weight="bold" fill="#444441">MAX98357A / PCM5102 (optional)</text>
+  <rect x="560" y="500" width="300" height="96" rx="8" fill="#F1EFE8" stroke="#888780" stroke-dasharray="5 4"/>
+  <g font-size="13" fill="#444441">
+    <text x="572" y="514">BCLK</text>
+    <text x="572" y="539">LRC / LCK</text>
+    <text x="572" y="564">DIN</text>
+    <text x="572" y="586">VIN 5V, GND  (off by default)</text>
+  </g>
+  <g stroke="#888780" stroke-width="1.5" stroke-dasharray="5 4" fill="none">
+    <path d="M260 510 H558"/><path d="M260 535 H558"/><path d="M260 560 H558"/>
+  </g>
+
+  <!-- USB and serial -->
+  <g stroke="#5F5E5A" stroke-width="1.5" fill="none">
+    <path d="M140 620 V660"/><path d="M240 620 V640 H350 V660"/>
+  </g>
+  <rect x="40" y="662" width="280" height="72" rx="8" fill="#F1EFE8" stroke="#5F5E5A"/>
+  <g font-size="13" fill="#2C2C2A">
+    <text x="52" y="682" font-weight="bold">USB keyboard or hub</text>
+    <text x="52" y="701">USB-OTG port: GPIO 19 D-, GPIO 20 D+</text>
+    <text x="52" y="720">host mode, the port needs 5V (VBUS)</text>
+  </g>
+  <rect x="340" y="662" width="210" height="72" rx="8" fill="#F1EFE8" stroke="#5F5E5A"/>
+  <g font-size="13" fill="#2C2C2A">
+    <text x="352" y="682" font-weight="bold">PC: flash and serial log</text>
+    <text x="352" y="701">UART port: GPIO 43 TX, 44 RX</text>
+    <text x="352" y="720">115200 baud</text>
+  </g>
+
+  <!-- Legend -->
+  <g font-size="12" fill="#444441">
+    <line x1="580" y1="650" x2="610" y2="650" stroke="#0F6E56" stroke-width="2"/><text x="618" y="654">shared SPI (one bus)</text>
+    <line x1="580" y1="672" x2="610" y2="672" stroke="#534AB7" stroke-width="1.5"/><text x="618" y="676">chip select / control</text>
+    <line x1="580" y1="694" x2="610" y2="694" stroke="#888780" stroke-width="1.5" stroke-dasharray="5 4"/><text x="618" y="698">optional, not connected</text>
+    <circle cx="595" cy="716" r="4" fill="#0F6E56"/><text x="618" y="720">junction</text>
+  </g>
+</svg>

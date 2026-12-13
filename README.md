@@ -25,6 +25,39 @@ SCREEN 5 scaled 1.5x, SCREEN 0 with 80 columns, SCREEN 7 (512x212) and the 1:1 "
 | Sound (optional) | I2S to a MAX98357A/PCM5102 (pins in `src/config.h`, off by default) |
 | Debug serial | UART0 (the "COM" port), 115200 |
 
+### Wiring
+
+![Wiring: ESP32-S3, LCD + touch, microSD, I2S amplifier, USB keyboard](docs/wiring.svg)
+
+The LCD, the touch controller and the microSD reader share **one SPI bus** (SCLK, MOSI and
+MISO); each has its own chip select. The firmware never lets two of them talk at the same time
+(`LcdLock` in `src/lcd.h`).
+
+| ESP32-S3 | Signal | LCD (A) 26-pin header | microSD module | MAX98357A (optional) |
+|---|---|---|---|---|
+| GPIO 12 | SPI clock | pin 23 (LCD_SCK / TP_SCK) | SCK | |
+| GPIO 11 | SPI MOSI | pin 19 (LCD_SI / TP_SI) | MOSI | |
+| GPIO 13 | SPI MISO | pin 21 (TP_SO) | MISO | |
+| GPIO 10 | LCD chip select | pin 24 (LCD_CS) | | |
+| GPIO 9 | LCD data/command | pin 18 (LCD_RS) | | |
+| GPIO 8 | LCD reset | pin 22 (RST) | | |
+| GPIO 14 | Touch chip select | pin 26 (TP_CS) | | |
+| GPIO 6 | SD chip select | | CS | |
+| GPIO 4 | I2S bit clock | | | BCLK |
+| GPIO 5 | I2S word select | | | LRC |
+| GPIO 7 | I2S data | | | DIN |
+| 5V | power | pins 2, 4 | VCC (5V modules) | VIN |
+| 3V3 | power | pins 1, 17 | VCC (3.3V modules) | |
+| GND | ground | pins 6, 9 | GND | GND |
+| GPIO 19 / 20 | USB D- / D+ | USB-OTG port: keyboard or hub (the port must get 5V on VBUS) | | |
+| GPIO 43 / 44 | UART0 TX / RX | UART port: flashing and the serial log | | |
+
+- The touch interrupt (TP_IRQ, header pin 11) is not used: the touch is read by polling.
+- The I2S pins are the suggested ones. The sound output is off until they are set in
+  `src/config.h` (`PIN_I2S_BCLK`, `PIN_I2S_LRCK`, `PIN_I2S_DOUT`).
+- Do not use GPIO 0, 3, 45 and 46 (strapping), 19 and 20 (USB), 26–32 (flash), 33–37 (octal
+  PSRAM) or 43 and 44 (UART0).
+
 ## What is emulated
 
 The modules are in `src/msx/`. The equivalent openMSX names are in parentheses.
